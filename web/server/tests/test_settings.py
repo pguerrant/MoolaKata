@@ -233,3 +233,40 @@ def test_a_timing_is_minutes_in_its_range(key, default, lo, hi, least, most):
 def test_the_timings_in_hours_and_days_are_gone():
     for old in ("sessionIdleHours", "sessionAbsoluteDays", "alertSourceHours"):
         assert old not in settings.DEFINITIONS
+
+
+# The checks are built when the module is imported, so a test through `coerce` runs checks made
+# before it began; these build their own, to state each kind of check's rule on its own.
+
+
+def refusal(check, value) -> tuple[str, str]:
+    """What `check` refuses `value` with: its detail and the words at its field."""
+    with pytest.raises(settings.Invalid) as e:
+        check(value)
+    return str(e.value), e.value.words
+
+
+def test_a_whole_number_takes_both_ends_of_its_range_and_names_the_end_it_passed():
+    check = settings._int(3, 100)
+    assert [check(v) for v in (3, 4, 99, 100)] == [3, 4, 99, 100]
+    assert refusal(check, 2) == ("between 3 and 100", "3 or more.")
+    assert refusal(check, 101) == ("between 3 and 100", "100 or less.")
+
+
+def test_a_timing_takes_both_ends_and_its_steps_and_names_what_it_missed_as_durations():
+    # S16.6: Watchlist quotes every 15 minutes to a day, in steps of 15 minutes (S12.13).
+    check = settings._minutes(15, settings.DAY, 15)
+    assert [check(v) for v in (15, 30, 1425, 1440)] == [15, 30, 1425, 1440]
+    assert refusal(check, 14) == ("at least 15m", "15m or more.")
+    assert refusal(check, 1441) == ("at most 1d", "1d or less.")
+    assert refusal(check, 20) == ("in steps of 15m", "In steps of 15m.")
+    for value in (True, False, 30.0, "30m", None):
+        assert refusal(check, value) == (
+            "a duration in whole minutes",
+            "Must be a duration in whole minutes.",
+        ), value
+
+
+def test_a_timing_with_no_step_takes_any_whole_minute():
+    check = settings._minutes(1, settings.DAY)
+    assert [check(v) for v in (1, 7, 61)] == [1, 7, 61]
