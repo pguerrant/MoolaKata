@@ -3,7 +3,7 @@ import re
 import pytest
 
 from moolakata import paths
-from moolakata.static import YEAR, Static
+from moolakata.static import YEAR, Static, page_csp
 
 
 def test_root_redirects_to_ui(bare_client):
@@ -109,6 +109,26 @@ def test_the_page_says_whether_the_guides_screenshots_are_here(tmp_path):
     assert shown() == '<meta name="mk-shots" content="">', "an empty folder holds none"
     (ui / "guides" / "shots" / "dashboard.png").write_bytes(b"\x89PNG")
     assert shown() == '<meta name="mk-shots" content="1">'
+
+
+def test_the_page_says_whether_it_is_the_dev_server(tmp_path):
+    """S17.7: the dev server's page says it is one ("1"), any other says nothing; the app
+    reads it from the page."""
+    (tmp_path / "index.html").write_text('<meta name="mk-dev" content="{{dev}}">')
+    shown = lambda dev: Static("0.2.0", dev, ui=tmp_path).page().body.decode()  # noqa: E731
+    assert shown(True) == '<meta name="mk-dev" content="1">'
+    assert shown(False) == '<meta name="mk-dev" content="">'
+
+
+def test_the_pages_policy_is_the_strict_one_with_its_nonce():
+    """S17.3.3, S13.7.7: scripts only the app's own and the import map's nonce, styles only
+    the app's, images also as data and blobs, connections, fonts and form posts only to the
+    app, no plugins, no base address and no framing."""
+    assert page_csp("n0nce") == (
+        "default-src 'self'; script-src 'self' 'nonce-n0nce'; style-src 'self'; "
+        "img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; object-src 'none'; "
+        "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    )
 
 
 def test_a_file_outside_the_app_missing_or_of_no_served_type_is_not_found(tmp_path):
