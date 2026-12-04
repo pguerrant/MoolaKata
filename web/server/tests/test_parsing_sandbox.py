@@ -152,3 +152,17 @@ def test_a_thumbnail_is_a_whole_webp_of_at_most_2_mib_sent_as_strict_base64(pipe
     assert drawn(text) == _riff(64)
     assert drawn(text[:8] + "\n" + text[8:]) is None, "not strict base64"
     assert drawn(base64.b64encode(_riff(64, b"WAVE")).decode()) is None, "RIFF, but not a WebP"
+
+
+def test_a_worker_answer_carrying_an_error_is_no_thumbnail_whatever_else_it_carries(
+    piped, monkeypatch
+):
+    """S9.8.4.2: an answer is checked here field by field. `Worker.call` already hands an error
+    back alone; the thumbnail's own check holds even for an answer that kept its image, so the
+    stand-in here is `Worker.call` itself, answering as a taken-over worker might."""
+    webp = _riff(64)
+    answer = {"error": "the file is damaged", "webp": base64.b64encode(webp).decode()}
+    monkeypatch.setattr(Worker, "call", lambda self, op, data, limit, **k: answer)
+    assert parsing.thumbnail(b"a photo", "image/png", user="User_a") is None
+    answer.pop("error")
+    assert parsing.thumbnail(b"a photo", "image/png", user="User_a") == webp, "it is the error"

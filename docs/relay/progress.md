@@ -155,3 +155,5 @@ Proof: `pguerrant/MoolaKata:47406953071` (success): killed 26, survived 11. Ever
 
 Doubts:
 1. `_bytes` bounds the answer's text before decoding, with 8 characters' slack, so a thumbnail up to 4 bytes past 2 MiB (and a photo a few bytes past 64 MiB) is taken. Not counted a bug (the bound guards memory, and a few bytes don't matter); the test pins 2 MiB read and 2 MiB + 5 bytes refused, leaving the slack itself unpinned. The owner may prefer a bound on the decoded bytes, which would also make _bytes 4, 6, 10 matter.
+
+Ruling (coordinator, after the proof): `parsing.x_thumbnail__mutmut_12` and `_13` repeat a check `Worker.call` makes, a second guard (notes 22), so they are kept and killed directly, not queued `remove:`. Test: `test_a_worker_answer_carrying_an_error_is_no_thumbnail_whatever_else_it_carries` in `web/server/tests/test_parsing_sandbox.py`, with `Worker.call` itself the stand-in (a taken-over worker's answer carrying an error and an image); tried on a scratch copy of parsing.py, both caught. Both names are added to `batch-42.names`, so batch 42's proof covers them. Counts now (37): killed 28, standing 0, queued 9, bug 0, still left 0.
