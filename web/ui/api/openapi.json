@@ -19905,6 +19905,7 @@
               "already-joined",
               "already-linked",
               "amends-itself",
+              "amount-given",
               "amount-invalid",
               "amount-mismatch",
               "amount-negative",
@@ -20046,6 +20047,7 @@
               "group-unknown",
               "held-from-after",
               "held-from-not-gift",
+              "held-other-way",
               "holiday-invalid",
               "how-invalid",
               "http-error",
@@ -20127,6 +20129,7 @@
               "months-invalid",
               "months-order",
               "months-overlap",
+              "more-than-held",
               "move-fixed",
               "move-invalid",
               "moves-needed",
@@ -20470,6 +20473,7 @@
                   "already-joined",
                   "already-linked",
                   "amends-itself",
+                  "amount-given",
                   "amount-invalid",
                   "amount-mismatch",
                   "amount-negative",
@@ -20611,6 +20615,7 @@
                   "group-unknown",
                   "held-from-after",
                   "held-from-not-gift",
+                  "held-other-way",
                   "holiday-invalid",
                   "how-invalid",
                   "http-error",
@@ -20692,6 +20697,7 @@
                   "months-invalid",
                   "months-order",
                   "months-overlap",
+                  "more-than-held",
                   "move-fixed",
                   "move-invalid",
                   "moves-needed",
@@ -21613,10 +21619,6 @@
             "title": "Accountname",
             "type": "string"
           },
-          "key": {
-            "title": "Key",
-            "type": "string"
-          },
           "kind": {
             "title": "Kind",
             "type": "string"
@@ -21654,7 +21656,6 @@
           }
         },
         "required": [
-          "key",
           "kind",
           "accountId",
           "accountName",

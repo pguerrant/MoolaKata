@@ -30,6 +30,11 @@ LONE = "1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2"  # an address typed alone
 T1 = dt.datetime(2026, 3, 2, 15, tzinfo=dt.UTC)
 
 
+def deep(*args, **fields) -> sources.Tx:
+    """A transaction as a read reports it 6 blocks deep: one a read records (S1.6.2.6)."""
+    return sources.Tx(*args, **fields, confirmations=sync.CONFIRMATIONS)
+
+
 def _source(server, kind: str) -> None:
     with server.db.tx(unscoped="test: Settings › Bitcoin saved") as s:
         settings.put(s, "bitcoinSource", kind, None)
@@ -132,7 +137,7 @@ class Node(sources.BitcoinNode):
 
     def history_of(self, name):
         self.read.append(name)
-        return [sources.Tx("a" * 64, T1, 50_000, 0, {FIRST})], {LONE}
+        return [deep("a" * 64, T1, 50_000, 0, {FIRST})], {LONE}
 
 
 def test_a_bitcoin_node_is_given_each_keys_descriptors_and_its_history_read(
@@ -273,8 +278,8 @@ def test_a_fee_valued_later_moves_its_own_wallets_cash_only(server, jane):
     one = new_account(jane, name="One", type="crypto-wallet")["id"]
     two = new_account(jane, name="Two", type="crypto-wallet")["id"]
     with server.db.tx(unscoped="test: a read, before a price") as s:
-        sync.record(s, one, [sources.Tx("f" * 64, T1, -11_000, 1_000)])
-        sync.record(s, two, [sources.Tx("f" * 64, T1, -2_000, 2_000)])
+        sync.record(s, one, [deep("f" * 64, T1, -11_000, 1_000)])
+        sync.record(s, two, [deep("f" * 64, T1, -2_000, 2_000)])
     with server.db.tx(unscoped="test: a price, and the next read") as s:
         btc = repo.instrument(s, "BTC", "Bitcoin", "crypto")
         s.add(Price(instrumentId=btc.id, date=T1.date(), close=D("100000"), source="test"))
@@ -322,9 +327,9 @@ def test_a_read_proposes_the_coins_moved_between_the_owners_wallets(server, jane
     hot = new_account(jane, name="Hot wallet", type="crypto-wallet")["id"]
     cold = _wallet(jane)
     with server.db.tx(unscoped="test: the hot wallet read") as s:
-        sync.record(s, hot, [sources.Tx("a" * 64, T1, -(10_000_000 + 1_000), 1_000, {LONE})])
+        sync.record(s, hot, [deep("a" * 64, T1, -(10_000_000 + 1_000), 1_000, {LONE})])
     monkeypatch.setattr(
-        sync, "source", lambda srv, s: Explorer(sources.Tx("a" * 64, T1, 10_000_000, 0, {FIRST}))
+        sync, "source", lambda srv, s: Explorer(deep("a" * 64, T1, 10_000_000, 0, {FIRST}))
     )
     assert sync.sync_account(server, cold) == 1
     [pair] = jane.get("/ui/api/transfers/bitcoin").json()["items"]
@@ -359,10 +364,44 @@ def test_the_first_coins_recorded_ask_for_bitcoins_price_history(
     ran = []
     monkeypatch.setattr(server.tasks, "run_now", lambda name, *a: ran.append(name) or True)
     monkeypatch.setattr(
-        sync, "source", lambda srv, s: Explorer(sources.Tx("a" * 64, confirmed, 50_000, 0, {FIRST}))
+        sync, "source", lambda srv, s: Explorer(deep("a" * 64, confirmed, 50_000, 0, {FIRST}))
     )
     assert sync.sync_account(server, w) == (0 if confirmed is None else 1)
     assert ran == asked
+
+
+def test_the_first_coins_ask_for_a_refresh_though_a_price_was_typed_and_it_stays(
+    server, jane, monkeypatch
+):
+    """S4.4, S4.10: a price the owner typed is no stored close, so the first coins still start
+    the price task; the close it stores for the typed price's day leaves the typed one as that
+    day's price for its owner."""
+    from moolakata import valuation
+
+    refresh.install()  # stored closes are read, as the running server reads them
+    me = jane.get("/ui/api/session").json()["user"]["id"]
+    w = _wallet(jane)
+    with server.db.tx(unscoped="test: a typed price") as s:
+        btc = repo.instrument(s, "BTC", "Bitcoin", "crypto")
+        s.add(TypedPrice(instrumentId=btc.id, userId=me, date=T1.date(), close=D("90000")))
+
+    def prices(name, *a):
+        # The task's run: the day's close stored, as the refresh stores it.
+        with server.db.tx(unscoped="test: the refresh") as s:
+            s.add(Price(instrumentId=btc.id, date=T1.date(), close=D("100000"), source="test"))
+        ran.append(name)
+        return True
+
+    ran: list[str] = []
+    monkeypatch.setattr(server.tasks, "run_now", prices)
+    monkeypatch.setattr(
+        sync, "source", lambda srv, s: Explorer(deep("a" * 64, T1, 50_000, 0, {FIRST}))
+    )
+    assert sync.sync_account(server, w) == 1
+    assert ran == ["prices"]
+    with server.db.read(unscoped="test") as s:
+        p = valuation.prices(s, [btc.id], T1.date(), owner=me)[btc.id]
+    assert (p.price, p.asOf, p.source) == (D("90000"), T1.date(), "manual")
 
 
 def test_a_fee_is_valued_at_the_price_its_owner_typed(server, jane):
@@ -374,7 +413,7 @@ def test_a_fee_is_valued_at_the_price_its_owner_typed(server, jane):
         btc = repo.instrument(s, "BTC", "Bitcoin", "crypto")
         s.add(TypedPrice(instrumentId=btc.id, userId=me, date=T1.date(), close=D("90000")))
         s.flush()
-        sync.record(s, w, [sources.Tx("f" * 64, T1, -11_000, 1_000)])
+        sync.record(s, w, [deep("f" * 64, T1, -11_000, 1_000)])
     with server.db.read(unscoped="test") as s:
         fee = {
             t.kind: (t.amount, t.price)
@@ -413,7 +452,7 @@ def test_a_network_fee_is_a_sale_of_its_sats_beside_a_fee_of_its_cash(
         )
         s.add(TypedPrice(instrumentId=btc.id, userId=me, date=day, close=D(typed)))
         s.flush()
-        sync.record(s, w, [sources.Tx(txid, T1, -(10_000 + sats), sats)])
+        sync.record(s, w, [deep(txid, T1, -(10_000 + sats), sats)])
     with server.db.read(unscoped="test") as s:
         rows = {
             t.fitId: t for t in s.scalars(select(Transaction).where(Transaction.accountId == w))
@@ -447,7 +486,8 @@ def _fees(server, w) -> dict[dt.date, tuple]:
 def test_fees_waiting_are_valued_once_at_their_own_days_price(server, jane):
     """Fees recorded before bitcoin had a price wait at 0 and are each valued at their own
     day's price once it has one (S8.19, S4.10 for a price the owner typed); a day still without
-    one leaves its fee waiting, not the ones after it, and a fee once valued keeps its value."""
+    one leaves its fee waiting, whatever the days before or after it have, and a fee once
+    valued keeps its value."""
     refresh.install()  # stored closes value the fee, as the running server reads them
     me = jane.get("/ui/api/session").json()["user"]["id"]
     w = new_account(jane, name="Hot wallet", type="crypto-wallet")["id"]
@@ -455,7 +495,7 @@ def test_fees_waiting_are_valued_once_at_their_own_days_price(server, jane):
     at = lambda d: dt.datetime.combine(d, dt.time(15), dt.UTC)  # noqa: E731
     with server.db.tx(unscoped="test: three reads, before a price") as s:
         for i, d in enumerate((d1, d2, d3)):
-            sync.record(s, w, [sources.Tx(str(i) * 64, at(d), -11_000, 1_000)])
+            sync.record(s, w, [deep(str(i) * 64, at(d), -11_000, 1_000)])
     waiting = (D(0), None, D(0))
     assert _fees(server, w) == dict.fromkeys((d1, d2, d3), waiting)
     with server.db.tx(unscoped="test: closes from the second day on") as s:
@@ -465,7 +505,7 @@ def test_fees_waiting_are_valued_once_at_their_own_days_price(server, jane):
         s.flush()
         sync.revalue_fees(s, w)
     valued = (D("1.00"), D("100000"), D("-1.00"))
-    assert _fees(server, w) == {d1: waiting, d2: valued, d3: valued}
+    assert _fees(server, w) == {d1: waiting, d2: valued, d3: waiting}
     with server.db.tx(
         unscoped="test: the owner types the first day's, a close comes for the third"
     ) as s:
@@ -473,7 +513,33 @@ def test_fees_waiting_are_valued_once_at_their_own_days_price(server, jane):
         s.add(Price(instrumentId=btc.id, date=d3, close=D("110000"), source="test"))
         s.flush()
         sync.revalue_fees(s, w)
-    assert _fees(server, w) == {d1: (D("0.90"), D("90000"), D("-0.90")), d2: valued, d3: valued}
+    assert _fees(server, w) == {
+        d1: (D("0.90"), D("90000"), D("-0.90")),
+        d2: valued,
+        d3: (D("1.10"), D("110000"), D("-1.10")),
+    }
+
+
+def test_a_fee_with_only_an_older_price_waits_for_its_own_days(server, jane):
+    """S8.19: a fee's sats are sold at their market value that day; a price from days before
+    isn't it, so the fee waits at 0, read after read, until that day's price comes, and is
+    valued at it."""
+    refresh.install()  # stored closes value the fee, as the running server reads them
+    w = new_account(jane, name="Hot wallet", type="crypto-wallet")["id"]
+    paid = deep("f" * 64, T1, -11_000, 1_000)
+    with server.db.tx(unscoped="test: a close the day before, then two reads") as s:
+        btc = repo.instrument(s, "BTC", "Bitcoin", "crypto")
+        before = T1.date() - dt.timedelta(1)
+        s.add(Price(instrumentId=btc.id, date=before, close=D("80000"), source="test"))
+        s.flush()
+        assert sync.record(s, w, [paid]) == 1
+        assert sync.record(s, w, [paid]) == 0
+    assert _fees(server, w) == {T1.date(): (D(0), None, D(0))}
+    with server.db.tx(unscoped="test: the day's close, and the next read") as s:
+        s.add(Price(instrumentId=btc.id, date=T1.date(), close=D("100000"), source="test"))
+        s.flush()
+        assert sync.record(s, w, [paid]) == 0
+    assert _fees(server, w) == {T1.date(): (D("1.00"), D("100000"), D("-1.00"))}
 
 
 def test_a_waiting_fee_deleted_is_left_as_it_is(server, jane):
@@ -482,7 +548,7 @@ def test_a_waiting_fee_deleted_is_left_as_it_is(server, jane):
     refresh.install()  # stored closes value the fee, as the running server reads them
     w = new_account(jane, name="Hot wallet", type="crypto-wallet")["id"]
     with server.db.tx(unscoped="test: a read, before a price") as s:
-        sync.record(s, w, [sources.Tx("f" * 64, T1, -11_000, 1_000)])
+        sync.record(s, w, [deep("f" * 64, T1, -11_000, 1_000)])
         sale = s.scalars(select(Transaction.id).where(Transaction.kind == "sell")).one()
     saved(remove(jane, "Txn", jane.get(f"/ui/api/transactions/{sale}").json()))
     with server.db.tx(unscoped="test: a price, and the next read") as s:
@@ -505,10 +571,10 @@ def test_a_read_records_each_transfer_whole(server, jane):
             s,
             w,
             [
-                sources.Tx(got, T1, 50_000_000, 300),  # the sender paid the fee
-                sources.Tx(sent, T1, -(10_000_000 + 12_000), 12_000),
+                deep(got, T1, 50_000_000, 300),  # the sender paid the fee
+                deep(sent, T1, -(10_000_000 + 12_000), 12_000),
                 # Others' inputs paid most of the coinjoin's fee; this wallet put in 1,500 net.
-                sources.Tx(mixed, T1, -1_500, 12_000),
+                deep(mixed, T1, -1_500, 12_000),
             ],
         )
     with server.db.read(unscoped="test") as s:
@@ -534,20 +600,23 @@ def test_a_read_records_each_transfer_whole(server, jane):
 
 
 def test_a_transaction_is_recorded_six_deep_whatever_the_others_depth(server, jane):
-    """S1.6.2.6: a transaction is recorded once 6 blocks deep (one of unknown depth taken as
-    deep enough); one not yet deep enough waits without holding back the others, and as block
-    times aren't in order, one dated earlier may be the shallower."""
+    """S1.6.2.6, R3.11: a transaction is recorded once a read reports it 6 blocks deep; one not
+    yet deep enough, or whose depth the source can't report, waits without holding back the
+    others, and as block times aren't in order, one dated earlier may be the shallower."""
     w = new_account(jane, name="Hot wallet", type="crypto-wallet")["id"]
 
     def tx(c: str, hours: int, depth: int | None) -> sources.Tx:
-        t = sources.Tx(c * 64, T1 + dt.timedelta(hours=hours), 10_000, 0)
-        t.confirmations = depth
-        return t
+        return sources.Tx(c * 64, T1 + dt.timedelta(hours=hours), 10_000, 0, confirmations=depth)
 
-    with server.db.tx(unscoped="test: a read") as s:
-        assert sync.record(s, w, [tx("a", 0, 5), tx("b", 1, 6), tx("c", 2, None)]) == 2
-        fits = set(s.scalars(select(Transaction.fitId).where(Transaction.accountId == w)))
-    assert fits == {"btc:" + "b" * 64, "btc:" + "c" * 64}
+    def read(*txs: sources.Tx) -> set[str]:
+        with server.db.tx(unscoped="test: a read") as s:
+            sync.record(s, w, list(txs))
+            fits = s.scalars(select(Transaction.fitId).where(Transaction.accountId == w))
+            return {f.removeprefix("btc:")[0] for f in fits}
+
+    assert read(tx("a", 0, 5), tx("b", 1, 6), tx("c", 2, None), tx("d", 3, 7)) == {"b", "d"}
+    assert read(tx("a", 0, 6), tx("c", 2, None)) == {"a", "b", "d"}, "its depth not known"
+    assert read(tx("c", 2, 6)) == {"a", "b", "c", "d"}, "a read that reports it 6 deep"
 
 
 def test_each_read_values_the_fees_that_waited(server, jane):
@@ -555,7 +624,7 @@ def test_each_read_values_the_fees_that_waited(server, jane):
     (S8.19), the same transaction read again."""
     refresh.install()  # stored closes value the fee, as the running server reads them
     w = new_account(jane, name="Hot wallet", type="crypto-wallet")["id"]
-    paid = sources.Tx("f" * 64, T1, -11_000, 1_000)
+    paid = deep("f" * 64, T1, -11_000, 1_000)
     with server.db.tx(unscoped="test: a read, before a price") as s:
         sync.record(s, w, [paid])
     assert _fees(server, w) == {T1.date(): (D(0), None, D(0))}

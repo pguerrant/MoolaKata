@@ -2,6 +2,7 @@
 the contract they are in."""
 
 import datetime as dt
+from dataclasses import replace
 from decimal import Decimal
 from typing import Annotated
 
@@ -13,7 +14,7 @@ from .. import access, activity, money, options, washes
 from ..errors import FieldError, Problem, refuse, refuse_all
 from ..ledger import types as atypes
 from ..said import said
-from ..store.entities.accounts import CorporateAction, Instrument, Transaction
+from ..store.entities.accounts import Account, CorporateAction, Instrument, Transaction
 from ..store.repos import ledger as repo
 from ..taxes import closed
 from . import save
@@ -110,6 +111,7 @@ def make_trade(ctx, record_id: str, body) -> Transaction:
     )
     s.add(t)
     s.flush()
+    held_one_way(ctx, t)
     activity.record(
         s,
         "option.traded",
@@ -119,6 +121,69 @@ def make_trade(ctx, record_id: str, body) -> Transaction:
         owner=a.ownerId,
     )
     return t
+
+
+def held_one_way(ctx, t: Transaction, field: str = "kind") -> None:
+    """Once every op is in: a contract is held one way at a time (S3.2). A trade to open while
+    the account holds it the other way is refused, as is one that leaves a later trade to open
+    meeting it so; refused at `field`, the action of a trade."""
+
+    # A save makes one change a record, so the record checked here is never one it deletes.
+    def check() -> None:
+        s = ctx.s
+        led = repo.load(s, s.get(Account, t.accountId))
+        now = options.opened_against(led)
+        was = options.opened_against(led, frozenset({t.id})) if now else {}
+        made = [(i, held) for i, held in now.items() if i not in was]
+        if not made:
+            return
+        tid, held = made[0]
+        count, side = options.against_words(held)
+        if tid == t.id:
+            close = "Buy to Close" if held < 0 else "Sell to Close"
+            raise refuse(
+                field, "held-other-way", f"This account is {side} {count} of these: record {close}."
+            )
+        later = next(x for x in led.transactions if x.id == tid)
+        verb = "buys" if later.kind == "buy-to-open" else "sells"
+        when = f"{later.date:%b} {later.date.day}, {later.date.year}"
+        raise refuse(
+            field,
+            "held-other-way",
+            f"This would leave the account {side} when it {verb} these to open on {when}.",
+        )
+
+    ctx.verify(f"held-one-way:{t.id}", check)
+
+
+def moved(ctx, t: Transaction) -> None:
+    """Once every op is in: contracts moved in or out (S3.9.1) are whole, and no more move out
+    than the account holds at the end of that day, as a close takes (S3.2). Shares moved are
+    left as they are."""
+    if t.kind not in ("transfer-in", "transfer-out") or not t.instrumentId:
+        return
+    if options.contract_of(ctx.s, t.instrumentId) is None:
+        return
+
+    def check() -> None:
+        s = ctx.s
+        contracts = abs(t.quantity)
+        if contracts != contracts.to_integral_value():
+            raise refuse("quantity", "contracts-invalid", "A whole number of contracts.")
+        if t.kind == "transfer-out":
+            led = repo.load(s, s.get(Account, t.accountId))
+            others = replace(led, transactions=[x for x in led.transactions if x.id != t.id])
+            held = others.replay(t.date).quantity(t.instrumentId)
+            if held < contracts:
+                raise refuse(
+                    "quantity",
+                    "more-than-held",
+                    f"The account holds {abs(held)} {'long' if held >= 0 else 'short'} "
+                    "contracts of it.",
+                )
+
+    ctx.verify(f"moved:{t.id}", check)
+    held_one_way(ctx, t, "quantity")
 
 
 def _count_in(v: object) -> Decimal | None:

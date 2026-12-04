@@ -26,6 +26,7 @@ from ..access import Perms
 from ..errors import FieldError, Problem, refuse, refuse_all
 from ..ledger import lots
 from ..ledger import types as atypes
+from ..store import scoping
 from ..store.entities.accounts import (
     Account,
     Category,
@@ -1294,7 +1295,10 @@ def _txn_create(ctx, record_id: str, body: TxnRecord) -> None:
 
         t = make_trade(ctx, record_id, body)
     else:
+        from .options import moved
+
         t, _, _ = _make(ctx, body, record_id)
+        moved(ctx, t)
     ctx.notes.setdefault("transactions-made", set()).add(t.id)
     if body.leftOutOf:
         _set_left_out(ctx.s, ctx.caller, t, [], body.leftOutOf)
@@ -1317,6 +1321,25 @@ def _within_loan(ctx, t: Transaction) -> None:
         raise refuse("date", "date-before-loan", loans.before_start(what, row.startDate))
 
     ctx.verify(f"within-loan:{t.id}", check)
+
+
+def _stays_given(ctx, t: Transaction) -> None:
+    """Once every op is in: money in that a budget gives to a reserve or keeps as the account's
+    own stays money in while any of it is, as giving it needs it to be (S7.10.4, S7.10.5)."""
+
+    def check() -> None:
+        if t.deleted or t.amount > 0:
+            return
+        from ..budgets import reserves
+
+        with scoping.as_server(ctx.s, "whether a budget gives any of it (S7.10.5)", False) as srv:
+            given = reserves.given_of(srv, t.id)
+        if given:
+            raise refuse(
+                "amount", "amount-given", "Part of it is given in a budget: it stays money in."
+            )
+
+    ctx.verify(f"stays-given:{t.id}", check)
 
 
 def _transfer_with(ctx, t: Transaction, other_id: str) -> None:
@@ -1408,6 +1431,10 @@ def _txn_update(ctx, t: Transaction, body: TxnRecord) -> None:
         a, _ = access.account(ctx.s, ctx.caller.id, t.accountId, "write")
         _reconciled(ctx, t)
         changed = _change(ctx, t, a, body, sent)
+        if {"kind", "quantity", "date"} & set(changed):
+            from .options import moved
+
+            moved(ctx, t)
         _changed(ctx.s, ctx.caller, a, changed)
         ctx.s.flush()
         if t.instrumentId:
@@ -1417,6 +1444,8 @@ def _txn_update(ctx, t: Transaction, body: TxnRecord) -> None:
     _parts_add_up(ctx, t)
     if "date" in sent or "amount" in sent:
         _within_loan(ctx, t)
+    if "amount" in sent:
+        _stays_given(ctx, t)
 
 
 def _txn_delete(ctx, t: Transaction) -> None:
