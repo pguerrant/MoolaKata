@@ -1487,3 +1487,22 @@ def test_a_large_change_is_pulled_a_part_at_a_time_each_by_the_part_before(
     assert pulled == [(seq + 1, 2 * n - seq - 1) for seq in range(n + 1, 2 * n)]
     assert link_id not in pending
     assert _next(server, link_id, have=2 * n) == NOTHING
+
+
+def test_the_last_part_goes_though_another_thread_dropped_the_pull_meanwhile(server, peer, pending):
+    """S11.4: a peer's exchange drops its pull (§4.3.6) on another thread, at any moment; one
+    landing after the last part was taken, before it went, takes nothing from it: the part
+    still goes, and nothing is held for the link after."""
+    link_id = _link(server)
+
+    class Dropped(list):
+        """The parts left, the other thread's exchange dropping the pull as the last is taken."""
+
+        def pop(self, i=-1):
+            part = super().pop(i)
+            pending.pop(link_id, None)
+            return part
+
+    pending[link_id] = Dropped([{"seq": 3}])
+    assert _next(server, link_id, have=2) == {"change": {"seq": 3}, "more": 0}
+    assert link_id not in pending
