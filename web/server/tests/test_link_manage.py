@@ -11,7 +11,7 @@ import threading
 
 import pytest
 from conftest import make_user, sign_in
-from edits import make, share
+from edits import attach, make, saved, share
 from sqlalchemy import select
 
 from moolakata import certs, clock, ids, people, settings
@@ -1229,3 +1229,129 @@ def test_a_part_the_peer_missed_stops_this_sides_change_there(server, peer, monk
     assert row.sentSeq > 2, "the parts after the one missed were made, and wait"
     assert row.peerRefusal is None
     assert _served(server, before) == [(None, "link", link_id, True, 1)]
+
+
+# ---------- what an exchange sends, and says it sent (S11.4, S11.8, link-protocol.md §4.3)
+
+
+def _shared_with_kim(srv, link_id: str, **receipts) -> tuple[object, dict, str]:
+    """Jane here shares a brokerage account with the peer's Kim. Returns Jane's client, the
+    account, and Kim's id here."""
+    _apply(srv, link_id, [KIM])
+    make_user(srv, "jane")
+    jane = sign_in(srv, "jane")
+    acct = make(jane, "Acct", name="Brokerage", type="brokerage").json()
+    kim = _remote_users(srv, link_id)["u1"]["id"]
+    assert share(jane, "account", acct["id"], users={kim: "read"}, **receipts).status_code == 200
+    return jane, acct, kim
+
+
+def _served_details(srv, before: set[str]) -> list[tuple[str, dict]]:
+    """Each `link.served` since `before`: its link and its detail as recorded."""
+    with srv.db.read(unscoped="test") as s:
+        return [
+            (e.subjectId, json.loads(e.detail))
+            for e in s.scalars(select(Activity).where(Activity.kind == "link.served"))
+            if e.id not in before
+        ]
+
+
+def test_what_a_link_sent_names_whose_item_of_what_kind_and_for_which_of_the_peers_people(
+    server, peer
+):
+    """S11.8: the admins' activity says how many items a change sent, and each share it
+    carried: whose item, of what kind, and for whom among the peer's people, by their names
+    (never the item's own name)."""
+    link_id = _link(server)
+    _shared_with_kim(server, link_id)
+    before = _activity_ids(server)
+    peer.answer = _pulled(_answer(), [])
+    manage.exchange(server, link_id)
+    assert _served_details(server, before) == [
+        (link_id, {"count": 1, "shares": ["Jane's account for Kim Lee"]})
+    ]
+
+
+def test_a_link_paused_here_sends_what_is_no_longer_shared_and_says_so_once(server, peer):
+    """§4.3.6, S11.4: a link paused here still sends the peer the items no longer shared with
+    its people, and nothing else; once sent the peer's refusal is over (§4.3.5). The admins'
+    activity says how many items it removed the first time it goes (S11.8), and nothing when
+    the same removal goes again at the next paused exchange."""
+    link_id = _link(server)
+    jane, acct, kim = _shared_with_kim(server, link_id)
+    peer.answer = _pulled(_answer(), [])
+    manage.exchange(server, link_id)  # the account goes while active
+    assert share(jane, "account", acct["id"], users={kim: "none"}).status_code == 200
+    with server.db.tx(unscoped="test") as s:
+        row = s.get(Link, link_id)
+        row.state, row.peerRefusal = "paused", "it refused"
+    for first in (True, False):
+        peer.calls.clear()
+        before = _activity_ids(server)
+        peer.answer = _pulled(_answer(registryOnly=True), [])
+        manage.exchange(server, link_id)
+        delivered = [data for _, path, data in peer.calls if path == "/link/v1/deliver"]
+        assert [(d["registryOnly"], d["change"]["removed"]) for d in delivered] == [
+            (True, [acct["id"]])
+        ]
+        assert _row(server, link_id).peerRefusal is None
+        said = [(link_id, {"count": 1, "shares": []})] if first else []
+        assert _served_details(server, before) == said
+
+
+def test_a_peers_copy_key_is_kept_only_as_32_bytes_in_base64url(server, peer):
+    """§4.3.2: the peer's copy key is kept as it sent it only when it is 32 bytes in base64url;
+    anything else, or none, is no key, and nothing is sealed to it."""
+    good = keys.b64(bytes(range(32)))
+    sent = [good, keys.b64(bytes(31)), keys.b64(bytes(33)), "not base64!", 32, None, good]
+    link_id = _link(server)
+    peer.answer = _exchanges(*(_answer(copyKey=k) for k in sent))
+    kept = []
+    for _ in sent:
+        manage.exchange(server, link_id)
+        kept.append(_row(server, link_id).peerCopyKey)
+    assert kept == [good, None, None, None, None, None, good]
+
+
+def test_a_receipt_goes_sealed_to_the_peers_copy_over_the_pinned_certificate_then_is_gone(
+    server, peer, monkeypatch
+):
+    """§4.3, S11.9.5.2: a receipt a share includes goes ahead of the change naming it, sealed
+    to the peer's copy key and written aside only while it is sent: over the certificate keys
+    the link pins (S11.6), its digest the sealed bytes', and the sealed file gone after."""
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    from test_accounts import add
+    from test_receipts import png
+
+    from moolakata.links import sealed
+
+    link_id = _link(server, peerCert=PINNED, peerCertNext=NEXT)
+    jane, acct, kim = _shared_with_kim(server, link_id)
+    t = add(jane, acct["id"], amount="-12.50", payee="Blue Bottle")
+    rid = jane.post(
+        "/ui/api/receipts", files={"file": ("r.png", png(), "application/octet-stream")}
+    ).json()["id"]
+    saved(attach(jane, rid, t["id"]))
+    r = share(jane, "account", acct["id"], users={kim: "read"}, receipts={link_id: True})
+    assert r.status_code == 200
+    copy = X25519PrivateKey.generate().public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    sends = []
+
+    def send_file(srv, address, peer_key, file_id, path, digest, pins=None):
+        data = path.read_bytes()
+        assert data.startswith(sealed.MAGIC)
+        sends.append(
+            (address, peer_key, file_id, hashlib.sha256(data).hexdigest() == digest, pins, path)
+        )
+
+    monkeypatch.setattr(client, "send_file", send_file)
+    peer.answer = _pulled(_answer(copyKey=keys.b64(copy)), [])
+    manage.exchange(server, link_id)
+    peer_key = keys.unb64(_row(server, link_id).peerKey)
+    [(address, to, file_id, digest_ok, pins, path)] = sends
+    assert (address, to, file_id, digest_ok) == ("https://peer.test", peer_key, rid, True)
+    assert pins == frozenset({PINNED, NEXT})
+    assert not path.exists()
+    fetch = [data["change"]["fetch"] for _, p, data in peer.calls if p == "/link/v1/deliver"]
+    assert fetch == [[rid]]
