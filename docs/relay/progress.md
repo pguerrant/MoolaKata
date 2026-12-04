@@ -198,3 +198,21 @@ Doubts:
 - I tried each change first on a scratch copy of `src/moolakata` (notes item 1) and deleted the copy afterwards. Exactly the 3 queued changes survived.
 - Most of `_served`'s changes were already killed by batch 25's `_served` helper (the records predate it); the new tests add its `shares` and the removal count (mutant 24, `-` giving -1).
 - `_copy_key` returning a non-text value under mutant 2 is killed by the 31- and 33-byte keys; the number `32` in the test states the rule only (the column then holds whatever SQLite keeps).
+
+## Batch 27
+
+Files: `web/server/tests/test_link_manage.py` (added, calling `answer_exchange` and `answer_next` in process: a `pending` fixture (`manage.PENDING` empty for the test alone), `_answered`, `_next`, `NOTHING`; `test_an_exchange_answered_here_says_where_this_side_is_and_keeps_the_peers_version` (the whole answer of an active link with no `have` named and nothing shared: no change; `lastOkAt`, `failingSince`, `lastError`, `refusal` and `peerVersion` after, the copy key once there is one, the version before kept when none is named), `test_a_peer_paused_there_is_answered_with_removals_alone_and_its_pull_dropped` (the whole answer, `PEER_PAUSED`, a part waiting no longer there), `test_an_exchange_answered_while_paused_here_carries_what_is_no_longer_shared` (through batch 26's `_shared_with_kim`: whole with `more` 0 and `link.served` naming the link while active; the removal, `more` 0 and `{"count": 1, "shares": []}` while paused), `test_a_large_change_is_pulled_a_part_at_a_time_each_by_the_part_before` (`serve.PART_BYTES` made 1 as in batch 25: `more` counted down part by part, a `next` naming no `have` dropping the pull, nothing kept after the last part, nothing to ask for then)). Stubs: the clock fixed (the `peer` fixture; no call goes out); the link, the share, `serve` and the activity are real.
+
+Counts (38): killed 37, standing 0, queued 1, bug 0, still left 0.
+
+Queued:
+
+- `moolakata.links.manage.x_answer_next__mutmut_33` (line 877, `PENDING.pop(link.id, None)` → `PENDING.pop(link.id, )`): equivalent: `rest` is `PENDING[link.id]` itself and non-empty (an empty or missing one returned two lines up), so the entry is always there when the last part goes; only an exchange for the same link dropping the pull between those lines, on another thread, would make the default matter (a KeyError there), and no test reaches that window without standing in for the module's own list.
+
+Proof: `pguerrant/MoolaKata:47432208270`, killed 37, survived 1 (exactly the 1 queued), in about 29 minutes.
+
+Doubts:
+
+- I tried each change first on a scratch copy of `src/moolakata` (notes item 1) and deleted the copy afterwards. Exactly the 1 queued change survived.
+- `x_answer_next__mutmut_31` (`PENDING.pop(None, None)` after the last part) is killed only by asserting the link has no entry in `PENDING` once its last part went: the empty list it would leave answers the next `next` the same way (nothing), so the rule pinned is that nothing is held for a link after its change went.
+- `x_answer_exchange__mutmut_40` (`refusal = ""`) is killed by pinning a good exchange's refusal as None, as batches 21 to 23 pinned "none" as None rather than `""`.
