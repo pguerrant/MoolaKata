@@ -169,3 +169,18 @@ def test_an_ended_links_shares_go_and_only_theirs(server):
                                                                     savings["id"]])))}  # fmt: skip
     assert left == {(ann, True, u["jane"].id), (bob, True, u["jane"].id),
                     (u["john"].id, False, None)}  # fmt: skip
+
+
+def test_a_deleted_link_is_not_live_though_its_state_says_active(server):
+    """S10.3.3: a grant to a linked server's user needs the link live; a deleted link is not,
+    whatever its state says (a row made by hand: the lifecycle ends a link before deleting
+    it)."""
+    with server.db.tx(unscoped="test") as s:
+        live = Link(id=ids.new_id("Link"), state="active", role="inviter")
+        gone = Link(id=ids.new_id("Link"), state="active", role="inviter")
+        s.add_all([live, gone])
+        s.flush()
+        gone.mark_deleted(None)
+        s.flush()
+        assert sharing.link_live(s, live.id) is True
+        assert sharing.link_live(s, gone.id) is False

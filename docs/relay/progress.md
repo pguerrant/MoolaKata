@@ -201,3 +201,11 @@ Doubts:
 - `new_share`'s test calls it without a session (it only builds the entity); the
   `include_receipts` default of False is the rule pinned (a seed shares no receipts unless
   told).
+
+Ruling (coordinator, notes item 22): a second guard is kept and tested directly, so
+`link_live` 10 is killed by
+`test_a_deleted_link_is_not_live_though_its_state_says_active` in
+`test_sharing_records.py` (a hand-made deleted `Link` still `active` is not live; an active
+one is), no longer queued `remove:`. Counts (40) as ruled: killed 34, standing 0, queued 6,
+bug 0, still left 0. Proved with batch 60's proof (its name added to `batch-60.names` for that
+run).
