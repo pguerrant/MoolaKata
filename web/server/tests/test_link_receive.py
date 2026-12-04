@@ -3,9 +3,12 @@ S11.4, S11.9)."""
 
 import datetime as dt
 
-from moolakata import ids
-from moolakata.links import receive
-from moolakata.store.entities.links import Link, LinkFile
+import pytest
+from sqlalchemy import select
+
+from moolakata import clock, ids
+from moolakata.links import changes, client, keys, receive, signing
+from moolakata.store.entities.links import Link, LinkedItem, LinkFile
 
 EARLIER = dt.datetime(2026, 3, 1, tzinfo=dt.UTC)
 
@@ -36,3 +39,229 @@ def test_a_receipt_not_yet_arrived_is_found_by_its_link_and_its_id_together(serv
         (b_id, "Rcpt_1"): want["b1"],
         (b_id, "Rcpt_2"): None,
     }
+
+
+# ---------- a change taken (S11.4, S11.7.1, S11.8; link-protocol.md §4.2, §4.3)
+
+NOW = dt.datetime(2026, 3, 2, 9, 30, tzinfo=dt.UTC)
+
+
+class Source:
+    """The peer as the source of its changes: its link key, and each change signed with it."""
+
+    def __init__(self):
+        self.key = signing.Ed25519PrivateKey.generate()
+        self.public = keys.b64(keys.raw_public(self.key.public_key()))
+
+    def change(self, seq: int | None, **more) -> dict:
+        body = {"seq": seq, "asOf": NOW.isoformat(), "full": False, "items": [], "removed": []}
+        if seq is None:
+            del body["seq"]
+        return changes.sign(self.key, {**body, **more})
+
+
+@pytest.fixture
+def fixed(monkeypatch) -> None:
+    monkeypatch.setattr(clock, "_fixed", NOW)
+
+
+def _link(srv, **fields) -> tuple[str, Source]:
+    """A link, and its peer as the source of its changes (each link's peer has its own key)."""
+    src = Source()
+    with srv.db.tx(unscoped="test") as s:
+        row = Link(
+            id=ids.new_id("Link"),
+            state="active",
+            role="inviter",
+            address="https://peer.test",
+            peerKey=src.public,
+            **fields,
+        )
+        s.add(row)
+        return row.id, src
+
+
+def _row(srv, link_id: str) -> Link:
+    with srv.db.read(unscoped="test") as s:
+        return s.get(Link, link_id)
+
+
+def _add_items(srv, link_id: str, *remote_ids: str) -> None:
+    with srv.db.tx(unscoped="test") as s:
+        for rid in remote_ids:
+            s.add(
+                LinkedItem(
+                    id=ids.new_id("LItem"),
+                    linkId=link_id,
+                    remoteId=rid,
+                    kind="account",
+                    ownerName="Kim Lee",
+                    sharedAt=EARLIER,
+                    createdAt=EARLIER,
+                )
+            )
+
+
+def _items(srv, link_id: str) -> dict[str, str]:
+    """The link's items: each remote id with its kind."""
+    with srv.db.read(unscoped="test") as s:
+        return dict(
+            s.execute(
+                select(LinkedItem.remoteId, LinkedItem.kind).where(LinkedItem.linkId == link_id)
+            ).all()
+        )
+
+
+def _waiting(srv, link_id: str) -> dict[str, tuple]:
+    """The link's receipts not yet arrived: each id with its tries, why, and since when."""
+    with srv.db.read(unscoped="test") as s:
+        return {
+            f.fileId: (f.tries, f.error, f.missedAt.replace(tzinfo=None))
+            for f in s.scalars(select(LinkFile).where(LinkFile.linkId == link_id))
+        }
+
+
+def test_a_change_out_of_sequence_is_not_taken_and_the_next_exchange_asks_for_everything(
+    server, fixed
+):
+    """S11.4: a change that isn't the one after the last taken (ahead of it, the same again,
+    or naming no sequence) is left whole, and the link asks for everything at its next
+    exchange; a full change is taken whatever its sequence, and asks for nothing more after."""
+    item = {"id": "r1", "kind": "account", "ownerName": "Kim Lee", "viewers": []}
+    ahead, again = _link(server, gotSeq=3), _link(server, gotSeq=3)
+    unnumbered = _link(server)
+    for (link_id, src), seq in ((ahead, 5), (again, 3), (unnumbered, None)):
+        assert receive.take(server, link_id, src.change(seq, items=[item])) == set()
+        assert (_row(server, link_id).needsFull, _row(server, link_id).pulledAt) == (True, None)
+        assert _items(server, link_id) == {}
+    assert [_row(server, i).gotSeq for i, _ in (ahead, again, unnumbered)] == [3, 3, 0]
+
+    nxt, full = _link(server, gotSeq=3), _link(server, gotSeq=3, needsFull=True)
+    for (link_id, src), seq, whole in ((nxt, 4, False), (full, 9, True)):
+        assert receive.take(server, link_id, src.change(seq, full=whole, items=[item])) == set()
+        row = _row(server, link_id)
+        assert (row.needsFull, row.gotSeq) == (False, seq)
+        assert row.pulledAt.replace(tzinfo=None) == NOW.replace(tzinfo=None)
+        assert _items(server, link_id) == {"r1": "account"}
+
+
+def test_a_change_touches_only_its_own_links_items(server, fixed):
+    """S11.4: a change removes, replaces and (full) clears the items of its own link alone;
+    another link sharing items of the same ids keeps them, and the link's other items stay."""
+    (a, src), (b, _) = _link(server), _link(server)
+    _add_items(server, a, "r1", "r2", "r3")
+    _add_items(server, b, "r1", "r2", "r3")
+    changed = {"id": "r2", "kind": "tax-book", "ownerName": "Kim Lee", "viewers": []}
+    receive.take(server, a, src.change(1, removed=["r1"], items=[changed]))
+    assert _items(server, a) == {"r2": "tax-book", "r3": "account"}
+    assert _items(server, b) == {"r1": "account", "r2": "account", "r3": "account"}
+
+    new = {"id": "r4", "kind": "gift-plan", "ownerName": "Kim Lee", "viewers": []}
+    receive.take(server, a, src.change(7, full=True, items=[new]))
+    assert _items(server, a) == {"r4": "gift-plan"}
+    assert _items(server, b) == {"r1": "account", "r2": "account", "r3": "account"}
+
+
+def test_a_shared_item_is_kept_with_what_the_peer_sent_of_it_within_its_bounds(server, fixed):
+    """Link protocol §4.2: of each item its kind, up to 20 characters ("?" when none came),
+    when it was shared (the time it was taken when none came, or none that reads as a time),
+    and whether its receipts are shared with it (not unless it says so)."""
+    link_id, src = _link(server)
+    items = [
+        {
+            "id": "whole",
+            "kind": "account",
+            "ownerName": "Kim Lee",
+            "sharedAt": "2026-01-05T10:00:00+00:00",
+            "viewers": [],
+            "includeReceipts": True,
+        },
+        {"id": "bare"},
+        {"id": "long", "kind": "k" * 25, "sharedAt": "not a time", "includeReceipts": False},
+    ]
+    receive.take(server, link_id, src.change(1, items=items))
+    with server.db.read(unscoped="test") as s:
+        kept = {
+            it.remoteId: (it.kind, it.sharedAt.replace(tzinfo=None), it.includeReceipts)
+            for it in s.scalars(select(LinkedItem).where(LinkedItem.linkId == link_id))
+        }
+    now = NOW.replace(tzinfo=None)
+    assert kept == {
+        "whole": ("account", dt.datetime(2026, 1, 5, 10), True),
+        "bare": ("?", now, False),
+        "long": ("k" * 20, now, False),
+    }
+
+
+@pytest.mark.parametrize(
+    ("progress", "kept"),
+    [
+        (
+            {"bytes": 47, "total": 2000, "through": "2024-07-01"},
+            (dt.date(2024, 7, 1), 47, 2000),
+        ),
+        ({"bytes": 0, "total": 1}, (None, 0, 1)),
+        ({"bytes": 0, "total": 0}, (None, None, None)),
+        ({"bytes": 10, "total": 10, "through": "2024-07-01"}, (None, None, None)),
+        (None, (None, None, None)),
+    ],
+)
+def test_a_pull_under_way_keeps_how_far_it_has_come_until_it_has_all(server, fixed, progress, kept):
+    """S11.7.1: while the parts come short of what the source said the whole holds, the link
+    keeps the newest day reached (none until one is named) and the sizes; a part that brings
+    it all, or a change in one part, clears them."""
+    link_id, src = _link(server, syncThrough=dt.date(2024, 1, 1), syncBytes=5, syncTotal=2000)
+    more = {"progress": progress} if progress is not None else {}
+    receive.take(server, link_id, src.change(1, **more))
+    row = _row(server, link_id)
+    assert (row.syncThrough, row.syncBytes, row.syncTotal) == kept
+
+
+def test_a_change_taken_says_to_admins_how_many_items_it_added_changed_or_removed(server, fixed):
+    """S11.8: Activity's line for a pull counts its items and its removals together."""
+    import json
+
+    from moolakata.store.entities.core import Activity
+
+    link_id, src = _link(server)
+    _add_items(server, link_id, "gone")
+    items = [{"id": f"r{i}", "kind": "account", "ownerName": "Kim", "viewers": []} for i in (1, 2)]
+    receive.take(server, link_id, src.change(1, items=items, removed=["gone"]))
+    with server.db.read(unscoped="test") as s:
+        details = [
+            json.loads(a.detail)
+            for a in s.scalars(
+                select(Activity).where(
+                    Activity.kind == "link.pulled", Activity.subjectId == link_id
+                )
+            )
+        ]
+    assert details == [{"count": 3, "shares": ["Kim's account", "Kim's account"]}]
+
+
+def test_a_receipt_taken_stops_waiting_and_one_that_cant_be_fetched_waits_once_more(
+    server, fixed, monkeypatch
+):
+    """S11.4: a receipt the change brings (here, delivered with it) is no longer waited for;
+    one that can't be fetched is kept as not arrived, a try more and the newest reason on
+    the row already waiting for it, or a row of its own from now. Another link's receipts of
+    the same ids are its own."""
+    (a, src), (b, _) = _link(server, copyPublicKey=keys.b64(b"c" * 32)), _link(server)
+    with server.db.tx(unscoped="test") as s:
+        for link_id in (a, b):
+            s.add(LinkFile(linkId=link_id, fileId="Rcpt_1", missedAt=EARLIER, tries=1))
+            s.add(LinkFile(linkId=link_id, fileId="Rcpt_2", missedAt=EARLIER, tries=2, error="x"))
+
+    def iter_file(srv, address, peer_key, file_id, digest_out, pins=None):
+        raise client.LinkError("unreachable", "peer.test didn't answer.")
+
+    monkeypatch.setattr(client, "iter_file", iter_file)
+    change = src.change(1, fetch=["Rcpt_1", "Rcpt_2", "Rcpt_3"])
+    failed = receive.take(server, a, change, delivered={"Rcpt_1": "kept.mkr"})
+    assert failed == {"Rcpt_2", "Rcpt_3"}
+    early, now = EARLIER.replace(tzinfo=None), NOW.replace(tzinfo=None)
+    assert _waiting(server, a) == {
+        "Rcpt_2": (3, "peer.test didn't answer.", early),
+        "Rcpt_3": (1, "peer.test didn't answer.", now),
+    }
+    assert _waiting(server, b) == {"Rcpt_1": (1, None, early), "Rcpt_2": (2, "x", early)}
