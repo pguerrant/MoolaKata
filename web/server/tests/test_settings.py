@@ -2,7 +2,10 @@
 allowed, or out of its range is refused at its key, with its code and the words Settings shows
 there; never read as a default."""
 
+import datetime as dt
+
 import pytest
+from conftest import make_user
 
 from moolakata import settings
 from moolakata.errors import Problem
@@ -327,3 +330,68 @@ def test_initials_are_one_to_three_letters_with_a_colour_in_either_case(initials
     # S16.1: the household's avatar; a colour's hex digits in upper or lower case.
     value = {"kind": "initials", "initials": initials, "color": "#3B7A5F"}
     assert settings.coerce("householdAvatar", value) == value
+
+
+def test_every_setting_is_held_by_its_key_in_its_section_with_a_default_its_check_keeps():
+    # S16: each setting is declared once, with its section, default and check; only the
+    # bitcoin node's certificate pair is the server's own (S1.6.2), never shown or saved by
+    # an admin. The declarations run at import, so this holds what they built.
+    defs = settings.DEFINITIONS
+    assert all(d.key == k for k, d in defs.items())
+    assert {d.section for d in defs.values()} == {
+        "general", "email", "sessions", "signup", "passwords", "prices", "bitcoin", "links",
+        "connector", "network", "imports", "receipts", "storage", "backups", "alerts", "keys",
+    }  # fmt: skip
+    assert defs["smtpPort"].section == "email" and defs["smtpPort"].default == 587
+    assert all(d.check(d.default) == d.default for d in defs.values())
+    assert {k for k, d in defs.items() if d.internal} == {
+        "bitcoinNodeCert",
+        "bitcoinNodeCertOffered",
+    }
+
+
+EMAIL = {k: d.default for k, d in settings.DEFINITIONS.items() if d.section == "email"}
+
+
+def test_a_setting_reads_its_live_row_and_stands_at_its_default_once_that_is_deleted(unscoped):
+    # R3.7: a change applies to the very next read; a deleted row is the setting put back to
+    # its default (Settings' Reset), and another key's row is no row of this one.
+    s, admin = unscoped
+    settings.put(s, "smtpHost", "mail.home.lan", None)
+    settings.put(s, "smtpPort", 2525, admin)
+    s.flush()
+    assert settings.saved(s, "smtpPort") and not settings.saved(s, "smtpUsername")
+    assert settings.section(s, "email") == EMAIL | {"smtpHost": "mail.home.lan", "smtpPort": 2525}
+    settings.row_of(s, "smtpPort").mark_deleted(admin)
+    s.flush()
+    assert settings.row_of(s, "smtpPort") is None
+    assert not settings.saved(s, "smtpPort")
+    assert settings.get(s, "smtpPort") == 587
+    assert settings.section(s, "email") == EMAIL | {"smtpHost": "mail.home.lan"}
+
+
+def test_a_save_names_who_made_it_on_a_new_row_and_on_a_changed_one(unscoped):
+    s, admin = unscoped
+    settings.put(s, "smtpPort", 2525, admin)
+    settings.put(s, "smtpHost", "mail.home.lan", None)
+    settings.put(s, "smtpHost", "smtp.home.lan", admin)
+    s.flush()
+    assert settings.row_of(s, "smtpPort").updatedById == admin
+    assert settings.row_of(s, "smtpHost").updatedById == admin
+
+
+def test_a_section_is_read_for_whoever_s_request_it_serves(server):
+    # Settings are admin data (schema.md §7.1), but the server reads a section for any user's
+    # request: a member's session reads what an admin saved.
+    bea = make_user(server, "bea")
+    with server.db.tx(unscoped="test") as s:
+        settings.put(s, "smtpPort", 2525, None)
+    with server.db.read(user=bea.id) as s:
+        assert settings.section(s, "email") == EMAIL | {"smtpPort": 2525}
+
+
+def test_a_time_of_day_is_read_to_the_minute(unscoped):
+    s, _ = unscoped
+    settings.put(s, "backupTime", "06:45", None)
+    s.flush()
+    assert settings.time_of(s, "backupTime") == dt.time(6, 45)
