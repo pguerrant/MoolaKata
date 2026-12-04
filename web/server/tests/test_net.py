@@ -3,9 +3,11 @@ bytes, whatever coding the answer comes in and whatever length it announces. The
 from `httpx.MockTransport` standing where the sockets are (`net.network`), so everything
 `net.Client` does above them is the real code."""
 
+import datetime
 import gzip
 import itertools
 import json
+import tracemalloc
 import zlib
 
 import httpx
@@ -263,3 +265,178 @@ def test_each_read_and_write_keeps_its_time_limit():
     assert stream.read(10, 2.5) == b"x"
     stream.write(b"hi", 1.5)
     assert inner.given == [("read", 10, 2.5), ("write", b"hi", 1.5)]
+
+
+class _Shaken:
+    """A TLS connection presenting a certificate, as httpcore hands one back."""
+
+    def __init__(self, der):
+        self.der = der
+
+    def get_extra_info(self, info):
+        if info == "socket":
+            return self
+        return None
+
+    def getpeercert(self, binary_form=False):
+        return self.der
+
+    def close(self):
+        pass
+
+
+class _Opening:
+    """A connection whose TLS handshake says what it was given."""
+
+    def __init__(self, der):
+        self.der, self.given = der, []
+
+    def start_tls(self, ssl_context, server_hostname=None, timeout=None):
+        self.given.append((ssl_context, server_hostname, timeout))
+        return _Shaken(self.der)
+
+
+def _self_signed() -> bytes:
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.serialization import Encoding
+    from cryptography.x509.oid import NameOID
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "peer.lan")])
+    now = datetime.datetime.now(datetime.UTC)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(1)
+        .not_valid_before(now - datetime.timedelta(days=1))
+        .not_valid_after(now + datetime.timedelta(days=1))
+        .sign(key, hashes.SHA256())
+    )
+    return cert.public_bytes(Encoding.DER)
+
+
+def test_a_handshake_keeps_its_time_limit_and_a_pinned_one_names_the_key_it_met():
+    """S11.1.3, S13.5: the TLS handshake is given its timeout, pinned or not; a pinned
+    connection whose certificate carries a pinned key names that key to whoever reads the
+    answer."""
+    der = _self_signed()
+    fp = net.key_fingerprint(der)
+    inner = _Opening(der)
+    pinned = net._Stream(inner, frozenset({fp})).start_tls("ctx", "peer.lan", 3.5)
+    assert pinned.get_extra_info(net.PRESENTED) == fp
+    public = net._Stream(inner, None).start_tls("ctx", "peer.lan", 2.5)
+    assert public.get_extra_info(net.PRESENTED) is None
+    assert inner.given == [("ctx", "peer.lan", 3.5), ("ctx", "peer.lan", 2.5)]
+
+
+def test_a_connection_is_opened_to_the_address_the_guard_checked_as_asked(monkeypatch):
+    """S13.5: the socket goes to the address the guard checked, never the name again (which
+    could resolve elsewhere by then), with the port, time limit, local address and socket
+    options the connection was asked for. The socket opener is httpcore's, the outside
+    boundary, standing in here."""
+    opened = []
+
+    def opener(self, host, port, timeout=None, local_address=None, socket_options=None):
+        opened.append((host, port, timeout, local_address, socket_options))
+        return "socket"
+
+    monkeypatch.setattr(net.httpcore.SyncBackend, "connect_tcp", opener)
+    guard = net.Guard(resolver=lambda host, port: ["192.0.2.10"])
+    guard.allow(["peer.lan"])
+    options = [(6, 1, 1)]
+    backend = net._Backend(guard.using("link"), None)
+    stream = backend.connect_tcp("peer.lan", 8443, 4.0, "192.0.2.1", options)
+    assert isinstance(stream, net._Stream)
+    assert opened == [("192.0.2.10", 8443, 4.0, "192.0.2.1", options)]
+
+
+def _ends_apart(coding: str, raw: bytes) -> list[bytes]:
+    """`raw` encoded in two pieces: the first decodes to all of it, the second only ends the
+    stream (its last block and, for gzip, the check of what came before)."""
+    if coding == "none":
+        return [raw, b""]
+    wbits = {"gzip": 31, "deflate": 15, "raw deflate": -15}[coding]
+    squeeze = zlib.compressobj(wbits=wbits)
+    return [squeeze.compress(raw) + squeeze.flush(zlib.Z_SYNC_FLUSH), squeeze.flush()]
+
+
+@pytest.mark.parametrize("coding", ["none", "gzip", "deflate", "raw deflate"])
+def test_an_answer_of_exactly_the_ceiling_is_read_whole_and_a_byte_more_refused(served, coding):
+    """S13.5: the ceiling is the most an answer may decode to, so one of exactly that is read
+    whole, however its last piece arrives, and one a byte longer is refused."""
+    box, client = served
+    raw = bytes(range(256)) * (CEILING // 256) + bytes(CEILING % 256)
+    assert len(raw) == CEILING
+    headers = {} if coding == "none" else {"Content-Encoding": coding.split()[-1]}
+    box["answer"] = httpx.Response(200, headers=headers, content=iter(_ends_apart(coding, raw)))
+    assert client.get("https://peer.lan/x").content == raw
+    box["answer"] = httpx.Response(
+        200, headers=headers, content=iter(_ends_apart(coding, raw + b"!"))
+    )
+    with pytest.raises(net.ResponseTooLarge):
+        client.get("https://peer.lan/x")
+
+
+def test_an_answer_that_is_not_the_coding_it_names_is_refused_wherever_it_breaks(served):
+    """An answer that says gzip but is wrapped as zlib is damaged, as is a deflate answer that
+    breaks after its first piece: only a first piece may show deflate sent raw."""
+    box, client = served
+    raw = payload("under")
+    box["answer"] = streamed(zlib.compress(raw), {"Content-Encoding": "gzip"})
+    with pytest.raises(httpx.DecodingError):
+        client.get("https://peer.lan/x")
+    first = _ends_apart("deflate", raw)[0]
+    box["answer"] = httpx.Response(
+        200, headers={"Content-Encoding": "deflate"}, content=iter([first, b"\xff\xff\xff\xff"])
+    )
+    with pytest.raises(httpx.DecodingError):
+        client.get("https://peer.lan/x")
+
+
+def _bomb(wbits: int, size: int) -> bytes:
+    """`size` zero bytes, compressed to a few kilobytes."""
+    squeeze, block = zlib.compressobj(wbits=wbits), bytes(1 << 20)
+    body = b"".join(squeeze.compress(block) for _ in range(size >> 20))
+    return body + squeeze.flush()
+
+
+def _peak_reading(decoded) -> int:
+    """The most memory taken at once, beyond what was held before, while `decoded` is read to
+    its refusal."""
+    started = not tracemalloc.is_tracing()
+    if started:
+        tracemalloc.start()
+    tracemalloc.reset_peak()
+    try:
+        held = tracemalloc.get_traced_memory()[0]
+        with pytest.raises(net.ResponseTooLarge):
+            for _ in decoded:
+                pass
+        return tracemalloc.get_traced_memory()[1] - held
+    finally:
+        if started:
+            tracemalloc.stop()
+
+
+def test_an_answer_is_never_inflated_past_the_ceiling_and_a_byte():
+    """S13.5: an answer that would inflate to far more than the ceiling is refused having
+    decoded no more than the ceiling and a byte, whichever piece carries the bulk and whether
+    deflate comes wrapped or raw: 32 MB of zeros arriving in a few kilobytes never takes 32 MB
+    of memory. (Decoding a piece takes about twice what it decodes to while zlib joins its
+    buffers, so the bound is three and a half times the ceiling; a piece decoded past the rest
+    of the ceiling takes five times or more.)"""
+    most = 1 << 20
+    head = zlib.compressobj(wbits=31)
+    # Every byte but one of the ceiling in a first piece, then the bulk.
+    first = head.compress(bytes(most - 1)) + head.flush(zlib.Z_SYNC_FLUSH)
+    bulk = b"".join(head.compress(bytes(1 << 20)) for _ in range(32)) + head.flush()
+    late = net._Decoded(iter([first, bulk]), "gzip", most, "peer.lan")
+    assert _peak_reading(late) < 3.5 * most
+    # Raw deflate's bulk in its first piece, which is decoded a second time once it is
+    # seen not to be zlib's wrapping.
+    raw = net._Decoded(iter([_bomb(-15, 32 << 20)]), "deflate", most, "peer.lan")
+    assert _peak_reading(raw) < 3.5 * most
