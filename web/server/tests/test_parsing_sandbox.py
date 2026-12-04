@@ -1,13 +1,17 @@
 """What the quick worker's sandbox holds, as Settings › Receipts and the admins' alert ask it
 (requirements S9.8.4.2): what the worker said when it started, once its self-test has answered;
-none when it won't; what the host offers while no worker has started. And the thumbnails it
-draws, checked as it answers them. The worker process is the one stand-in: what `Worker` sends
+none when it won't; what the host offers while no worker has started. And what it answers for
+a file, checked here as it answers it: a thumbnail, a photo as JPEG, a PDF's text layer, an
+import's OFX or CSV, each read by a fresh worker for another user's file. The worker process is
+the one stand-in: what `Worker` sends
 down its pipe is read as the worker reads it and answered by the worker's own `handle` (or as a
 test sets it), so the job's name and file are the real code's on both sides. The kernel's
 answer to Landlock's version query is the other."""
 
 import base64
+import io
 import json
+from pathlib import Path
 
 import pytest
 
@@ -166,3 +170,94 @@ def test_a_worker_answer_carrying_an_error_is_no_thumbnail_whatever_else_it_carr
     assert parsing.thumbnail(b"a photo", "image/png", user="User_a") is None
     answer.pop("error")
     assert parsing.thumbnail(b"a photo", "image/png", user="User_a") == webp, "it is the error"
+
+
+def test_a_photo_is_shown_as_a_jpeg_drawn_by_a_fresh_quick_worker_for_another_user(piped):
+    """S9.1, S9.8.4.2: a HEIC photo is decoded for display in the worker (any image it opens is
+    drawn the same way), one user's files at a time."""
+    from PIL import Image
+
+    png = io.BytesIO()
+    Image.new("RGB", (16, 12), (200, 40, 40)).save(png, "PNG")
+    for user in ("User_a", "User_a", "User_b"):
+        jpeg = parsing.as_jpeg(png.getvalue(), user=user)
+        assert jpeg.startswith(b"\xff\xd8\xff")
+        with Image.open(io.BytesIO(jpeg)) as img:
+            assert (img.format, img.size) == ("JPEG", (16, 12))
+    assert piped["starts"] == 2
+
+
+def test_a_photo_is_a_jpeg_of_at_most_64_mib_sent_as_strict_base64_or_it_cant_be_shown(piped):
+    """S9.8.4.2: the worker's answer is checked here; any answer that isn't a JPEG is refused
+    in the words the receipt's page shows ("The photo can't be shown: ..."). The text's length
+    is refused before it is decoded, with a few characters' slack: 64 MiB and 6 bytes is the
+    smallest image whose text is past it."""
+    from moolakata.importers.parsed import ReadError
+
+    def shown(answer):
+        piped["recv"] = lambda: answer
+        return parsing.as_jpeg(b"a photo", user="User_a")
+
+    def jpeg(size):
+        return b"\xff\xd8\xff" + bytes(size - 3)
+
+    largest = jpeg(64 * 1024 * 1024)
+    assert shown({"jpeg": base64.b64encode(largest).decode()}) == largest
+    del largest
+    text = base64.b64encode(jpeg(64)).decode()
+    for answer in (
+        {"jpeg": base64.b64encode(jpeg(64 * 1024 * 1024 + 6)).decode()},
+        {"jpeg": text[:8] + "\n" + text[8:]},  # not strict base64
+        {"jpeg": base64.b64encode(b"\x89PNG" + bytes(60)).decode()},  # not a JPEG
+        {},  # none drawn
+    ):
+        with pytest.raises(ReadError) as e:
+            shown(answer)
+        assert str(e.value) == "the photo can't be shown", answer.get("jpeg", "")[:12]
+
+
+def test_a_text_layer_is_at_most_20000_lines_of_at_most_2000_characters(piped):
+    """S9.8.4.2: the worker's answer is checked here: a line past 2,000 characters is refused,
+    and lines past the 20,000th are left unread."""
+    from moolakata.importers.parsed import ReadError
+
+    def read(lines):
+        piped["recv"] = lambda: {"lines": lines}
+        return parsing.text_layer(b"%PDF", user="User_a")
+
+    assert read(["x" * 2000, ""]) == ["x" * 2000, ""]
+    with pytest.raises(ReadError):
+        read(["x" * 2001])
+    lines = [str(n) for n in range(20_001)]
+    assert read(lines) == lines[:20_000]
+
+
+def test_an_import_is_read_by_a_fresh_quick_worker_for_another_user(piped):
+    """S1.3.2, S9.8.4.2: an import's OFX or CSV is read in the worker as the importers read it,
+    one user's files at a time."""
+    from moolakata.importers import csvfile, ofx
+
+    data = (Path(__file__).parent / "fixtures" / "bank.ofx").read_bytes()
+    for user in ("User_a", "User_b"):
+        assert parsing.read_ofx(data, user=user) == ofx.read(data)
+    assert piped["starts"] == 2
+    data = b"Date,Amount,Description\n2026-01-02,-4.50,Coffee\n"
+    mapping = csvfile.propose(data)["mapping"]
+    for user in ("User_a", "User_b"):
+        assert parsing.read_csv(data, mapping, user=user) == csvfile.read(data, mapping)
+    assert piped["starts"] == 4
+
+
+def test_an_import_the_reader_answers_out_of_shape_fails_in_its_own_words(piped):
+    """S9.8.4.2: the worker's answer is checked here; one out of shape fails the import in the
+    words its job shows."""
+    from moolakata.importers.parsed import ReadError
+
+    piped["recv"] = lambda: {"parsed": {"format": "exe", "rows": []}}
+    for read in (
+        lambda: parsing.read_ofx(b"OFXHEADER:100", user="User_a"),
+        lambda: parsing.read_csv(b"Date,Amount", {}, user="User_a"),
+    ):
+        with pytest.raises(ReadError) as e:
+            read()
+        assert str(e.value) == "the reader answered out of turn"
