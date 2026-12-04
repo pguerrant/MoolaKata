@@ -94,3 +94,38 @@ Proof: `pguerrant/MoolaKata:47389905001` (success): killed 9, survived 17. Every
 Doubts:
 1. handle_request 25, 27, 33, 34 differ from the code only in when the refusal comes (before the body is taken, rather than after the ceiling's worth of it is read and decoded); the test pins that as the rule, since that early check is the only reason the line is there. If the owner reads the announced length as a mere saving, they're `mark:` or `remove:` of the early check instead.
 2. The _Network tuning values (pool size, kept-alive count, idle expiry) are queued `mark:`; the owner may prefer `# pragma: no mutate` on the whole pool constructor.
+
+## Batch 40
+
+Files: `web/server/tests/test_net.py`, `web/server/tests/test_parsing_sandbox.py` (new: no parsing test file of lane 16's own; the sandbox's earlier tests are in `test_reading.py`).
+
+Counts (35): killed 19, standing 0, queued 16, bug 0, still left 0.
+
+Killed: Client.__init__ 9, 12, 13, 14 (a call's User-Agent is "MoolaKata"), 15 (only gzip and deflate are asked for, though httpx asks for br and zstd where their libraries are installed: httpx's `_client.ACCEPT_ENCODING` set to that, standing for the installed libraries), 32 (S13.5: every call has a time limit on connecting, reading, writing and the pool), 49 (a redirect is handed back, never followed), 39 (a caller's other httpx settings are kept: `base_url`); get_bytes 4 (a whole read sends its caller's headers, as Tiingo's key); sandbox 2, 3, 6, 7, 11, 12, 14, 16 (the sandbox is what the worker said at start once its self-test answers), 9, 10 (none when the self-test times out or answers an error, though the stopped worker still holds what it said). The worker process is the one stand-in (`Worker._start`, `_send`, `_recv`): the frames `Worker` sends are read back and answered by the worker's own `handle`. The net tests use `httpx.MockTransport` in `net.network`'s place, as the file's others.
+
+Queued:
+- `moolakata.net.xǁClientǁ__init____mutmut_4`: equivalent: unread text: the TypeError for `verify` is a programmer's error no caller makes (none passes `verify`), read by no user.
+- `moolakata.net.xǁClientǁ__init____mutmut_5`: equivalent: unread text, as Client 4.
+- `moolakata.net.xǁClientǁ__init____mutmut_6`: equivalent: unread text, as Client 4.
+- `moolakata.net.xǁClientǁ__init____mutmut_7`: equivalent: unread text, as Client 4.
+- `moolakata.net.xǁClientǁ__init____mutmut_10`: equivalent: a header's name is read without regard to case (RFC 9110 §5.1; httpx replaces its own User-Agent whatever the case), so only the name's spelling on the wire differs.
+- `moolakata.net.xǁClientǁ__init____mutmut_11`: equivalent: as Client 10.
+- `moolakata.net.xǁClientǁ__init____mutmut_16`: equivalent: as Client 10, for Accept-Encoding.
+- `moolakata.net.xǁClientǁ__init____mutmut_17`: equivalent: as Client 16.
+- `moolakata.net.xǁClientǁ__init____mutmut_36`: mark: without the line httpx's own 5 s limit applies, still a limit on every step: which limit is a tuning value no requirement names (notes 14; S13.5 says only "with timeouts").
+- `moolakata.net.xǁClientǁ__init____mutmut_33`: equivalent: httpx reads `follow_redirects` as a truth value, so None follows none, as False.
+- `moolakata.net.xǁClientǁ__init____mutmut_37`: equivalent: httpx's own default is `follow_redirects=False`.
+- `moolakata.net.xǁClientǁ__init____mutmut_50`: remove: `Client._max` is never read (the ceiling is `_Transport`'s own `_max`).
+- `moolakata.parsing.x__call__mutmut_10`: equivalent: `Worker.call`'s default limit, `reading.TIME_LIMIT`, is 60 s, as `parsing.LIMIT` is.
+- `moolakata.parsing.x_sandbox__mutmut_8`: equivalent: the worker's `selftest` never reads the file sent with it, so four bytes of one change nothing it answers.
+- `moolakata.parsing.x_sandbox__mutmut_13`: shape: the guard differs only when the worker is gone, or holds no state, after a self-test it answered: only another thread's `stop` or `use_data_dir` in the gap between `_call` and the second hold of the lock makes that. Reading the state under the same hold as the call (`_call` handing it back) would make the gap impossible and the guard needless.
+- `moolakata.parsing.x_sandbox__mutmut_15`: shape: as sandbox 13.
+
+Also (not counted, notes 3): Client 39, killed by a direct test, is code no caller reaches differently: remove: no caller passes Client a keyword beyond `max_bytes`, `pins`, `use` and `headers` (popped first), so `**kw` always reaches httpx empty. Kept as the signature's rule; the owner may prefer to drop `**kw`.
+
+Proof: `pguerrant/MoolaKata:47397166368` (success): killed 19, survived 16. Every change counted killed shows killed; the 16 survived are the queued ones. Each change was also tried first on a scratch copy of the module (notes 1), giving the same split.
+
+Doubts:
+1. The Accept-Encoding test (Client 15) sets httpx's private `_client.ACCEPT_ENCODING` to what httpx builds where brotli and zstandard are installed: a library default standing for the environment, not the module's own code. With neither library installed (as now) httpx's default is already "gzip, deflate", so without that stand-in Client 15 is `equivalent:`, and the explicit header only guards against a dependency bringing brotli in.
+2. The sandbox tests stand in for the worker process at `Worker._start`, `_send` and `_recv` (as `test_reading.py`'s `no_process` does), answering through the worker's real `handle`. The started worker's state is set by the stand-in, since `_start` computes it from the process's hello.
+3. sandbox 13, 15 (`shape:`) mark a real gap, if a narrow one: `use_data_dir` or `stop` from another thread between the self-test and reading the state. A test could force it only by hooking the lock or the answer's `in` check, so it is left to the owner's choice of closing the gap.
