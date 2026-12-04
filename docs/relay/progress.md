@@ -179,3 +179,22 @@ Doubts:
 - `serve.PART_BYTES` (a size no requirement names) is set to 1 in the missed-part test so a single shared account makes several parts, as `test_links.py`'s large-change test sets it to 2000; the test pins the order and stop, not the size.
 - The code records `link.served` for the first part even when the peer missed that very part (a single part not taken). The tests pin it only where the first part was taken (mutant 137 is killed by a second part missed after the first was taken), so that case stays unpinned; the owner may want `link.served` only for a part the peer took.
 - The protocol (link-protocol.md §4.3.3) names a `cursor` for the parts still to come; the code and these tests use `more`, a count. Not this batch's to settle, noted for the links area PR.
+
+## Batch 26
+
+Files: `web/server/tests/test_link_manage.py` (added: `_shared_with_kim` (Jane here shares a brokerage account with the peer's Kim, through the real share save) and `_served_details` (each `link.served`'s link and detail); `test_what_a_link_sent_names_whose_item_of_what_kind_and_for_which_of_the_peers_people` (S11.8: `{"count": 1, "shares": ["Jane's account for Kim Lee"]}`, Kim named by the peer's id), `test_a_link_paused_here_sends_what_is_no_longer_shared_and_says_so_once` (§4.3.6: the unshared account sent as a registry-only removal at each paused exchange, the peer's refusal over after it, `link.served` counting 1 the first time and nothing the second), `test_a_peers_copy_key_is_kept_only_as_32_bytes_in_base64url` (31, 33 bytes, not base64, a number and none are no key), `test_a_receipt_goes_sealed_to_the_peers_copy_over_the_pinned_certificate_then_is_gone` (a receipt included in the share: sent ahead of the change naming it in `fetch`, to the link's address and key, over the pinned and announced certificate keys, its digest the sealed file's, the file gone after)). Stubs: as batches 19 to 25 (`client.call`, the clock fixed), and the receipt's upload at `client.send_file` (the network's edge); the share, receipt, `serve`, `sealed` and activity are real.
+
+Counts (37): killed 34, standing 0, queued 3, bug 0, still left 0.
+
+Queued:
+
+- `moolakata.links.manage.x__deliver_file__mutmut_33`, `moolakata.links.manage.x__deliver_file__mutmut_34` (line 796, `path.unlink(missing_ok=True)` → `None` / `False`): equivalent: the sealed file is written by `serve.sealed_receipt` under a fresh random name in `links-out`, and nothing but this `finally` removes it (no sweep of `links-out`, and `client.send_file` only reads it), so it always exists when unlinked and `missing_ok` never matters.
+- `moolakata.links.manage.x__served__mutmut_30` (line 812, `shares_of(..., here=None)`): equivalent: `shares_of` reads `here` only for truth (`User.id if here else User.remoteId`, and the same for its filter), so None and False choose the same names.
+
+Proof: `pguerrant/MoolaKata:47422610903`, killed 34, survived 3 (exactly the 3 queued), in about 52 minutes.
+
+Doubts:
+
+- I tried each change first on a scratch copy of `src/moolakata` (notes item 1) and deleted the copy afterwards. Exactly the 3 queued changes survived.
+- Most of `_served`'s changes were already killed by batch 25's `_served` helper (the records predate it); the new tests add its `shares` and the removal count (mutant 24, `-` giving -1).
+- `_copy_key` returning a non-text value under mutant 2 is killed by the 31- and 33-byte keys; the number `32` in the test states the rule only (the column then holds whatever SQLite keeps).
