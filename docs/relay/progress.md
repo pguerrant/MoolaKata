@@ -218,3 +218,26 @@ Doubts:
 - `x_answer_exchange__mutmut_40` (`refusal = ""`) is killed by pinning a good exchange's refusal as None, as batches 21 to 23 pinned "none" as None rather than `""`.
 
 Ruling (coordinator, notes item 22): `moolakata.links.manage.x_answer_next__mutmut_33` (`PENDING.pop(link.id, None)`'s default) is a guard against another thread's exchange having dropped the pull between the last part being taken and its entry going; kept and killed directly by `test_the_last_part_goes_though_another_thread_dropped_the_pull_meanwhile` in `web/server/tests/test_link_manage.py` (the link's parts held in a list that removes the link's entry from `manage.PENDING` as the last part is taken, standing in for that thread; the part still goes and nothing is held after). Tried on a scratch copy: killed. Its name is added to `docs/relay/batch-28.names`, so batch 28's proof covers it. Batch 27 now: killed 38, standing 0, queued 0, bug 0, still left 0.
+
+## Batch 28
+
+Files: `web/server/tests/test_link_manage.py` (added: `_items`, `_delivered`; `test_a_change_delivered_to_a_link_paused_here_is_taken_for_its_removals_alone` (§4.3.6: a signed removals-only change delivered to a link paused here without the peer's `registryOnly`: the removal taken, `gotSeq` and `needsFull` unmoved, the answer `{"have": 3}`), `test_a_receipt_delivered_ahead_of_its_change_is_taken_with_it_and_not_fetched` (a receipt in `routes.DELIVERED` named by the change's `fetch`: never fetched, no `LinkFile` left waiting, nothing held for the link after, the answer the change's `have`), `test_a_link_the_peer_ended_is_ended_here_and_said_so_to_admins` (`link.ended-by-peer`, no actor, about the link, for admins), `test_a_pause_ends_on_its_own_from_the_instant_it_runs_out` (a pause ending exactly now resumes, one a second later and one with no end stay; an ended link and a removed paused one holding a passed end are left alone, notes 22; `link.resumed` naming no admin), `test_the_hourly_run_exchanges_every_link_that_exchanges_and_no_other` (active, paused, pending; not invited, requested, ended or removed, notes 22)); `web/server/tests/test_link_peers.py` (new, for `links/peers.py`: `test_the_egress_guard_reaches_the_hosts_of_links_that_exchange_each_once_in_lower_case`); `web/server/tests/test_link_receive.py` (new, for `links/receive.py`: `test_a_receipt_not_yet_arrived_is_found_by_its_link_and_its_id_together`, the private helper directly, notes 2). Stubs: as batches 19 to 27 (`client.call`, the clock fixed), and the receipt fetch at `client.iter_file` (the network's edge; records any fetch and refuses it). `routes.DELIVERED` is a fresh `Delivered` for the test (module state, as batch 27's `PENDING`). The hourly-run test wraps `manage.exchange` in a spy that records each link id and calls the real exchange: the state and removed filters repeat `_exchange`'s own state check and `_get`'s removed check (notes 22), so only the ids the run asks for can tell them apart.
+
+Counts (28): killed 25, standing 0, queued 3, bug 0, still left 0.
+
+Queued:
+
+- `moolakata.links.manage.x_resume_due__mutmut_13` (line 921, `Link.pausedUntil.is_not(None)` dropped): equivalent: the next condition, `Link.pausedUntil <= now`, is NULL (not true) in SQL for a row with no end, so the same rows are chosen either way; no row tells them apart.
+- `moolakata.links.manage.x_exchange_all__mutmut_23` (line 945, `break` → `return`): equivalent: nothing follows the loop in `exchange_all`, which returns None either way.
+- `moolakata.links.peers.x_hosts__mutmut_19` (line 20, `addr or ""` → `addr or "XXXX"`): equivalent: placeholder text (notes 13b), and `urlsplit("XXXX").hostname` is None as `urlsplit("").hostname` is, so a link with no address adds no host either way.
+
+Ruling carried from batch 27: `moolakata.links.manage.x_answer_next__mutmut_33` is in `batch-28.names`, so this proof covers it (counted under batch 27).
+
+Proof: `pguerrant/MoolaKata:47438602151`, of the batch's 28 and batch 27's ruling (29 names): killed 26 (the 25 counted here and `x_answer_next__mutmut_33`), survived 2 (`x_resume_due__mutmut_13`, `x_hosts__mutmut_19`), no tests 1 (`x_exchange_all__mutmut_23`), exactly the 3 queued, in about 47 minutes.
+
+Doubts:
+
+- I tried each change first on a scratch copy of `src/moolakata` (notes item 1) and deleted the copy afterwards. Exactly the 3 queued changes survived there.
+- `x_exchange_all__mutmut_23` shows "no tests" in the proof, not survived: the run picks tests by changed line, and no test reaches the `break` (a stop asked while the run is between links). It is queued as an equivalent either way; a test stopping the run partway would reach it, but `break` and `return` can't differ there.
+- The hourly-run test uses a spy on `manage.exchange` (the module's own function, though it calls the real one): without it, the removed and state filters (mutants 10 and 11) are second guards no output shows, since `exchange` turns those links away itself. Notes 22 says to kill them directly; this is the only place their result can be seen.
+- `test_link_peers.py` and `test_link_receive.py` are new, for this lane's modules (no file for either existed), so later batches can add to them.
