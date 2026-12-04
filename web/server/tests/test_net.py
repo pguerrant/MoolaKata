@@ -209,3 +209,57 @@ def test_a_gzip_answer_in_pieces_too_small_to_decode_alone_is_read_whole(served)
     pieces = [body[i : i + 5] for i in range(0, len(body), 5)]
     box["answer"] = httpx.Response(200, headers={"Content-Encoding": "gzip"}, content=iter(pieces))
     assert client.get("https://peer.lan/x").content == raw
+
+
+def test_a_host_is_the_same_in_capitals_or_written_with_its_root_dot():
+    """S13.5: a host allowed, or allowed by name for one client, is that host however a URL or
+    a setting spells it: `Peer.LAN.` is `peer.lan`."""
+    guard = net.Guard(
+        resolver=lambda host, port: ["127.0.0.1"] if "node" in host else ["192.0.2.10"]
+    )
+    guard.allow(["Peer.LAN.", "node.lan"], {"bitcoin": ["Node.LAN."]})
+    assert guard.snapshot() == ({"peer.lan", "node.lan"}, {"bitcoin": {"node.lan"}})
+    assert guard.check("peer.lan.", 443) == "192.0.2.10"
+    assert guard.check("PEER.lan", 443) == "192.0.2.10"
+    # Allowed by name for the bitcoin client: its loopback node is reached by it alone.
+    assert guard.check("Node.LAN.", 8332, "bitcoin") == "127.0.0.1"
+    with pytest.raises(net.EgressRefused, match=r"node\.lan resolves to a loopback address"):
+        guard.check("node.lan", 8332, "link")
+
+
+def test_an_address_literal_is_checked_as_itself_never_looked_up():
+    """An IPv6 literal, bracketed as a URL writes it, is the address checked: a resolver that
+    would answer otherwise is never asked."""
+    guard = net.Guard(resolver=lambda host, port: ["192.0.2.10"])
+    guard.allow(["[2606:4700::1111]", "[::1]"])
+    assert guard.check("[2606:4700::1111]", 443) == "2606:4700::1111"
+    with pytest.raises(net.EgressRefused, match=r"resolves to a loopback address"):
+        guard.check("[::1]", 443)
+
+
+def test_an_answer_over_no_network_stream_names_no_pinned_key():
+    assert net.presented(httpx.Response(200)) is None
+
+
+class _Timed:
+    """A connection that says what each read and write was given."""
+
+    def __init__(self):
+        self.given = []
+
+    def read(self, max_bytes, timeout=None):
+        self.given.append(("read", max_bytes, timeout))
+        return b"x"
+
+    def write(self, buffer, timeout=None):
+        self.given.append(("write", buffer, timeout))
+
+
+def test_each_read_and_write_keeps_its_time_limit():
+    """S13.5: a checked connection passes every read's and write's timeout on, so a server
+    that stops answering is given up on, never waited on forever."""
+    inner = _Timed()
+    stream = net._Stream(inner, None)
+    assert stream.read(10, 2.5) == b"x"
+    stream.write(b"hi", 1.5)
+    assert inner.given == [("read", 10, 2.5), ("write", b"hi", 1.5)]
