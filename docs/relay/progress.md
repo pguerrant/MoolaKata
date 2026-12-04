@@ -156,3 +156,48 @@ Doubts:
 - The `put` `sort_keys` changes: the UI's save (`ui/settings.py`) writes `sort_keys=True` too;
   if stored text should be canonical, that's a rule for the area PR to name, else the argument
   could go (`remove:`).
+
+## Batch 59
+
+Files: `web/server/tests/test_sharing_records.py` (new, 6 tests: `test_sharing.py` is lane 22's,
+notes item 15).
+
+Counts (40): killed 33, standing 0, queued 7, bug 0, still left 0.
+
+Killed: `share_entity` 6, 13 to 15 and `item` 22, 29 to 31, 41, 48 to 50 (an unknown kind, a
+missing item and a deleted one are each 404 `not-found` "Not found", the words a user sees);
+`new_share` 1, 7, 8, 14, 15 (a seed's share names its maker, notes 13a, and carries receipts
+only when asked); `grants` 8 (a grant taken away is gone from the item's grants);
+`portfolio_accounts` 3, 7 to 9 (a portfolio's accounts are its live members, not one taken out,
+one deleted or another portfolio's, by name in both `reverse_unordered_selects` orders);
+`drop_annotations` 4, 6, 11, 12 (taking John's share away deletes his live tags on the account
+at that moment as his, keeps Jane's tag, and leaves his tag removed earlier with its own time
+and remover; the clock fixed through `clock._fixed`); `remove_link_shares` 7, 9, 14, 17 to 20
+(a link's users' shares are deleted by whoever ended it and counted, 2; a local user's share
+stays; a link with no users takes 0). Records built through the API and real rows (`Link`,
+linked `User`, `mark_deleted`); no stubs.
+
+Queued:
+- `moolakata.sharing.x_portfolio_accounts__mutmut_11`: equivalent: SQLAlchemy infers the join's ON from PortfolioAccounts' one foreign key to Account, the same `accountId = Account.id` (compiled and compared).
+- `moolakata.sharing.x_portfolio_accounts__mutmut_13`: equivalent: as 11, the ON left out is inferred the same.
+- `moolakata.sharing.x_drop_annotations__mutmut_2`: equivalent: SQLAlchemy 2.1 skips the strategy check for `synchronize_session=None` and runs no synchronization, as for False.
+- `moolakata.sharing.x_link_live__mutmut_10`: remove: a link is deleted only by `link-again` (links/lifecycle.py), which ends it first, so a deleted link is never active or paused; the `deletedAt` filter restates the state check.
+- `moolakata.sharing.x_link_live__mutmut_4`: equivalent: unread text, an `unscoped=` reason (notes 4).
+- `moolakata.sharing.x_link_live__mutmut_13`: equivalent: unread text, an `unscoped=` reason (notes 4).
+- `moolakata.sharing.x_link_live__mutmut_14`: equivalent: unread text, an `unscoped=` reason (notes 4).
+
+For the area PR (notes 3; killed above, not counted again):
+- remove: `remove_link_shares`'s count is never read (its one caller, `links/manage.py`
+  `end_users`, drops it), and its `by` is never passed (an ended link's shares are deleted by
+  no one); both are pinned by the direct test.
+
+Proof: `pguerrant/MoolaKata:47402299874` (run succeeded): killed 33, survived 7 (the seven
+queued above); every killed one as counted.
+
+Doubts:
+- `link_live` 10 is queued `remove:` rather than killed with a hand-made deleted-but-active
+  `Link` row, a shape the lifecycle can't make; if you'd rather pin "a deleted link is not
+  live" as a rule, a direct row test kills it.
+- `new_share`'s test calls it without a session (it only builds the entity); the
+  `include_receipts` default of False is the rule pinned (a seed shares no receipts unless
+  told).
