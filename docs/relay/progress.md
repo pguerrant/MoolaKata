@@ -177,3 +177,19 @@ Proof: `pguerrant/MoolaKata:47418099595` (success): killed 26, survived 2. Every
 Doubts:
 1. The 64 MiB photo bound, like batch 41's 2 MiB thumbnail and the text layer's 2,000 characters and 20,000 lines, is no requirement's number: S9.8.4.2 says only that the server checks the worker's answer field by field. Pinned as a rule (the answer's shape, as batch 41 did), not as a tuning value (notes 14). If the coordinator reads them as tuning, as_jpeg 30, 31, 32 and text_layer 26, 31 become `mark:` (as_jpeg 28, 29, a 64-byte bound, stay killed by any ordinary photo).
 2. The 64 MiB test builds an 89 MB base64 text twice (about 0.4 s and a few hundred MB for a moment); under the brief's second, but the heaviest test in the file.
+
+## Batch 43
+
+Files: `web/server/tests/test_parsing_sandbox.py`, `web/server/tests/test_ratelimit_window.py` (new: no file of this lane's held ratelimit's tests; `test_core.py` and `test_small_edges.py` are closed to lanes, notes 15).
+
+Counts (38): killed 38, standing 0, queued 0, bug 0, still left 0.
+
+Killed: propose_csv 1, 5, 9 (S1.3.2: a trade history's columns are guessed only when asked, for an account that holds instruments), 6, 10 (S9.8.4.2: another user's CSV is proposed by a fresh worker), 68, 69, 72, 73, 80, 81 (the server returns the proposal's headers, sample, mapping and trailer), 82, 84, 86, 87 (a trailer of 2 is returned as 2), 83, 85, 88 (a proposal naming no trailer has 0), 33, 34, 37, 38, 42, 46, 47, 50, 51, 60, 61 (S9.8.4.2, checked field by field: 500 headers of 200 characters, 8 sample rows of 500 cells of 500 characters and mapping values of 200 taken, one more of any refused), 36, 49 (a header or cell that isn't text refused, not a TypeError), 44, 45 (a row's length and its cells each checked), 65, 66, 67 (refused in the words the import's job shows, "the reader answered out of turn"); Window._sweep 5, 6 (S13.7.5.5: once a window a lapsed or emptied key is forgotten, one whose events still count kept and still counting; the window's clock set by the test). Stand-in: the worker process, through the file's `piped` fixture (its own `handle` answers the trade-history proposal; the test sets the answer where it checks the bounds). Each change was tried first on a scratch copy of parsing.py and ratelimit.py (notes 1), giving the same split.
+
+Also (not counted, notes 3): propose_csv 1, killed by a direct call, is a default no caller leaves: remove: `ui/imports.py`, the one caller, always passes `trades` (whether the account holds instruments). And propose_csv 83, 85, 88 are a shape the worker never sends: shape: `csvfile.propose` always names a trailer, so the default 0 serves only a taken-over worker's answer.
+
+Proof: `pguerrant/MoolaKata:47426608144` (success): killed 38, survived 0.
+
+Doubts:
+1. The proposal's bounds (500 headers, 200-character headers and mapping values, 8 sample rows, 500 cells of 500 characters) are pinned as S9.8.4.2's field-by-field check of an untrusted worker, as batch 42's ruling kept the photo and text-layer bounds; the area PR would name them in S9.8.4.2 beside those.
+2. A proposal with no trailer is taken as trailer 0 (pinned as the code states); the owner may prefer refusing it as out of turn, like any other missing field of the answer, which would make 83, 85, 88 a `bug:` instead.
