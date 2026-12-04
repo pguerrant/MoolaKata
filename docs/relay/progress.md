@@ -74,3 +74,43 @@ Doubts:
 - The same import-time building hides the other factories' checks (`_text`, `_optional_int`'s
   callers aside) from mutants run through `coerce`; later settings batches may want the same
   direct-call approach.
+
+## Batch 57
+
+Before it: merged MojoKata main (eaa698f9, with #802) into the branch (notes item 17), merge
+commit 1f03d541.
+
+Files: `web/server/tests/test_settings.py` (7 tests, 9 cases).
+
+Counts (36): killed 30, standing 0, queued 6, bug 0, still left 0.
+
+Killed: `_text` 1, 9 to 12 (a text is kept trimmed up to its length, a blank refused "cannot
+be empty"); `_optional_text` 1 to 4 (blank or None is none, else a text); `_optional_int` 1 to
+8 (None or a whole number in its range, each end named); `_choice` 1 to 7 (each option taken,
+anything else refused naming them all); `_url` 2, 17 (an address left blank is none; only
+trailing slashes go, `https://money.example.lan/TAX//` keeps its `TAX`); `avatar` 32 to 34, 56
+(initials of one to three letters; a colour's hex digits in either case). As in batch 56, the
+factories (`_text`, `_optional_text`, `_optional_int`, `_choice`) are called directly, their
+checks being built at import; `_url` and `avatar` are reached through `coerce`.
+
+Queued:
+- `moolakata.settings.x__domains__mutmut_13`: equivalent: the domain is lowercased before the strip, so no `X` is left for `lstrip("XX@XX")` to take.
+- `moolakata.settings.x__ranges__mutmut_15`: equivalent: `ipaddress` reads `strict` only as `if strict:`, where None and False are the same.
+- `moolakata.settings.x_avatar__mutmut_21`: equivalent: missing initials as None become "" on the next line (not a str), the same as the default "".
+- `moolakata.settings.x_avatar__mutmut_23`: equivalent: `v.get("initials")` gives None, which the next line makes "", as 21.
+- `moolakata.settings.x_avatar__mutmut_26`: equivalent: missing initials as "XXXX" are refused "one to three letters", as "" is (notes 13b: the placeholder).
+- `moolakata.settings.x_avatar__mutmut_30`: equivalent: initials that aren't text become "XXXX" in place of "", both refused "one to three letters" (notes 13b).
+
+Proof: `pguerrant/MoolaKata:47375657273`, killed 30, survived 6 (the six queued above); every
+killed one as counted.
+
+Doubts:
+- A blank text setting's words at its field read "Must be cannot be empty." (`Invalid("cannot be
+  empty")` through `Must be …`); an older test in the file already pins them, and the new one
+  pins them too, to kill 10 to 12. The UI refuses a blank itself ("Required."), so a person
+  rarely sees it; worth a wording fix (and its tests) in the area PR?
+- `_text`'s `allow_empty` is never passed by any caller: a `remove:` candidate for the area PR
+  (no survivor of this batch needs it queued, 1 and 9 being killed through the default).
+- The batch's test commit (3eb0bc1c) went in with its subject line only: the `H1.29 (#644), lane
+  17 batch 57` and `Co-Authored-By` lines were left off by mistake. Not amended (the brief
+  forbids it); the squash's message is written at the PR.
