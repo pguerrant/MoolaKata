@@ -118,3 +118,26 @@ Doubts:
 - The proof counts `_link_again`'s mutants 10, 13, 23 and 27 to 30 as killed. Batch 20's join test was already killing them, since the round's records predate it; this batch adds no test for them.
 - Mutant 44 is killed by pinning `"?"` as the display name, and the person's name, of a remote user sent with neither a display name nor a username. The fallback is the code's own: §4.2 says nothing about a nameless user. If the owner wants such a user refused, or named some other way, the test changes with that decision.
 - `_with_key`'s `Link.deleted == false()` (mutant 5) matters: without it, a join to a server whose old link was put aside re-removes that old row, under the new admin and at the new time. The test pins the old row's who and when as they were.
+
+## Batch 23
+
+Files: `web/server/tests/test_link_manage.py` (added: `test_approving_a_request_names_the_admin_and_tells_the_other_server_when_it_can` (`approvedById` and `approvedAt`, notes 13a, the `link.approved` activity naming the admin, the exchange made at once; a peer that can't be reached leaves the approval kept and the link failing since now), `test_a_link_paused_resumed_and_ended_says_so_naming_the_admin` (`pausedUntil` held while paused only, even when a resume or end is handed a time; each step's activity kind, actor and link), `test_an_invitation_withdrawn_forgets_its_code` (through batch 21's `invited` fixture), `test_a_link_ended_here_forgets_its_copy_and_its_copy_key`, `test_ending_a_link_tells_the_other_server_once_it_knows_of_the_link` (requested, pending, active and paused, each with the peer answering and unreachable; an invitation tells no one), `test_a_links_pulls_go_one_at_a_time_and_its_answers_never_wait_on_them` (a fresh `manage.Pulls()`, two threads held by events, no sleeps)). Stubs: as batches 19 to 22 (`client.call`, `certs.own_key_read`, the clock fixed); links, users, activity and `receive.forget` are real.
+
+Counts (28): killed 27, standing 0, queued 1, bug 0, still left 0.
+
+Queued:
+
+- `moolakata.links.manage.x_exchange__mutmut_14` (line 611, `client.shown(str(e), None)`): equivalent: `said` is read only for truth (`if said`), and `""` and None are both false, so the failure's words are the same either way.
+
+Also queued, though killed (notes item 3):
+
+- `moolakata.links.manage.x_set_state__mutmut_35` (line 542, `until` kept whatever the state): remove: only the pause route passes `until` (`ui/links.py`; resume, end and `resume_due` pass none), so the condition restates the callers and `link.pausedUntil = until` would say the same. Killed by a resume and an end handed a time, which keep none: the rule that a link not paused has no pause end.
+
+Proof: `pguerrant/MoolaKata:47399508015`, killed 27, survived 1 (exactly the 1 queued), in about 25 minutes.
+
+Doubts:
+
+- I tried each change first on a scratch copy of `src/moolakata` (notes item 1) and deleted the copy afterwards. Exactly the 1 queued change survived.
+- `Pulls.__init__` (mutants 1 and 2) runs in the app only at import (`PULLS = Pulls()`), the import-time kind of `docs/mutation-testing.md`. A test can make a `Pulls()` of its own, though, so I killed both with a direct test of the class's rule (notes 2) rather than marking them `# pragma: no mutate`; `test_races.py` already tests `PULLS` itself across two servers. If the coordinator reads the kind as covering any code the app runs only at import, mark the two lines instead and keep the test.
+- `x_set_state__mutmut_42` (`codeHash = ""`) is killed by pinning a withdrawn invitation's hash as None, as in batches 21 and 22. `""` matches no code either, so the test pins "nothing of the code is kept" rather than a refusal that differs.
+- `x_approve__mutmut_27` (`suppress(None)`) is killed by an approval whose peer can't be reached: the change turns the peer's `unreachable` into a TypeError out of `approve`, where the code keeps the approval and leaves the other side to learn at its next exchange.
