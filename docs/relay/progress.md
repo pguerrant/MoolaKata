@@ -129,3 +129,29 @@ Doubts:
 1. The Accept-Encoding test (Client 15) sets httpx's private `_client.ACCEPT_ENCODING` to what httpx builds where brotli and zstandard are installed: a library default standing for the environment, not the module's own code. With neither library installed (as now) httpx's default is already "gzip, deflate", so without that stand-in Client 15 is `equivalent:`, and the explicit header only guards against a dependency bringing brotli in.
 2. The sandbox tests stand in for the worker process at `Worker._start`, `_send` and `_recv` (as `test_reading.py`'s `no_process` does), answering through the worker's real `handle`. The started worker's state is set by the stand-in, since `_start` computes it from the process's hello.
 3. sandbox 13, 15 (`shape:`) mark a real gap, if a narrow one: `use_data_dir` or `stop` from another thread between the self-test and reading the state. A test could force it only by hooking the lock or the answer's `in` check, so it is left to the owner's choice of closing the gap.
+
+## Batch 41
+
+Files: `web/server/tests/test_parsing_sandbox.py`.
+
+Counts (37): killed 26, standing 0, queued 11, bug 0, still left 0.
+
+Killed: file_sandbox 1, 9, 10, 13, 14 (with no started quick worker, the file sandbox is whether the host offers Landlock 1 or later, and asking never starts the worker, as the admins' alert asks), 3, 4, 6, 7, 8, 11, 12 (once the worker started, it is what the worker found, not the host), 5 (none when the worker won't start, and the host's answer after); thumbnail 5, 9 (S9.8.4.2: another user's thumbnail is drawn by a fresh worker); _bytes 5, 7, 9 (a 2 MiB thumbnail, the largest, is read whole), _bytes 8 and thumbnail 29, 30, 31 (2 MiB and 5 bytes, the smallest whose text is past the bound, is none), _bytes 16, 18, 19 (text that isn't strict base64 is none), thumbnail 33 (a RIFF that isn't a WebP is none). Stand-ins: the worker process (the file's `piped` fixture, now counting starts; its answers set by the test where it checks the answer) and the kernel's Landlock version query (`sandbox._syscall`), both outside boundaries.
+
+Queued:
+- `moolakata.parsing.x__bytes__mutmut_4`: equivalent: `>=` differs only for text exactly at the bound, and neither caller's bound is a whole base64 length (a thumbnail's 2796210 is 2 more than a multiple of 4, a photo's 89478493 1 more), which the strict decode refuses either way.
+- `moolakata.parsing.x__bytes__mutmut_6`: equivalent: for a whole number of characters, `len > ⌊4·limit/3⌋ + 8` and `len > 4·limit/3 + 8` hold together.
+- `moolakata.parsing.x__bytes__mutmut_10`: equivalent: the one length it lets through, the bound plus 1, is never a whole base64 length (`limit * 4 // 3` is 0, 1 or 2 more than a multiple of 4), so the strict decode refuses it.
+- `moolakata.parsing.x__bytes__mutmut_11`: equivalent: unread text: both callers catch `Malformed` and give their own answer (a thumbnail none, a photo "the photo can't be shown").
+- `moolakata.parsing.x__bytes__mutmut_12`: equivalent: unread text, as _bytes 11.
+- `moolakata.parsing.x__bytes__mutmut_13`: equivalent: unread text, as _bytes 11.
+- `moolakata.parsing.x__bytes__mutmut_23`: equivalent: unread text, as _bytes 11.
+- `moolakata.parsing.x__bytes__mutmut_24`: equivalent: unread text, as _bytes 11.
+- `moolakata.parsing.x__bytes__mutmut_25`: equivalent: unread text, as _bytes 11.
+- `moolakata.parsing.x_thumbnail__mutmut_12`: remove: a guard restating another: `Worker.call` hands an error back as `error` alone (whatever else the worker sent), so the answer holds no `webp` and the thumbnail is none either way.
+- `moolakata.parsing.x_thumbnail__mutmut_13`: remove: as thumbnail 12.
+
+Proof: `pguerrant/MoolaKata:47406953071` (success): killed 26, survived 11. Every change counted killed shows killed; the 11 survived are the queued ones. Each change was also tried first on a scratch copy of parsing.py (notes 1), giving the same split.
+
+Doubts:
+1. `_bytes` bounds the answer's text before decoding, with 8 characters' slack, so a thumbnail up to 4 bytes past 2 MiB (and a photo a few bytes past 64 MiB) is taken. Not counted a bug (the bound guards memory, and a few bytes don't matter); the test pins 2 MiB read and 2 MiB + 5 bytes refused, leaving the slack itself unpinned. The owner may prefer a bound on the decoded bytes, which would also make _bytes 4, 6, 10 matter.
