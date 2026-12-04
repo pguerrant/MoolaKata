@@ -18,7 +18,7 @@ from moolakata import certs, clock, ids, people, settings
 from moolakata.links import changes, client, keys, manage, serve, signing
 from moolakata.store.entities.core import Activity, Secret
 from moolakata.store.entities.education import Person
-from moolakata.store.entities.links import Link, LinkFile
+from moolakata.store.entities.links import Link, LinkedItem, LinkFile
 from moolakata.store.entities.users import User
 
 NOW = dt.datetime(2026, 3, 2, 9, 30, tzinfo=dt.UTC)
@@ -1506,3 +1506,124 @@ def test_the_last_part_goes_though_another_thread_dropped_the_pull_meanwhile(ser
     pending[link_id] = Dropped([{"seq": 3}])
     assert _next(server, link_id, have=2) == {"change": {"seq": 3}, "more": 0}
     assert link_id not in pending
+
+
+# ---------- a change the peer delivers, its end, and the hourly run (S11.4, S11.6, S11.7.2)
+
+
+def _items(srv, link_id: str, *remote_ids: str) -> list[str]:
+    """The items the peer shares over the link, after adding those named."""
+    with srv.db.tx(unscoped="test") as s:
+        for rid in remote_ids:
+            s.add(
+                LinkedItem(
+                    id=ids.new_id("LItem"),
+                    linkId=link_id,
+                    remoteId=rid,
+                    kind="account",
+                    ownerName="Kim Lee",
+                    sharedAt=EARLIER,
+                    createdAt=EARLIER,
+                )
+            )
+    with srv.db.read(unscoped="test") as s:
+        return sorted(s.scalars(select(LinkedItem.remoteId).where(LinkedItem.linkId == link_id)))
+
+
+def _delivered(srv, link_id: str, body: dict) -> dict:
+    return manage.answer_deliver(srv, _row(srv, link_id), body)
+
+
+def test_a_change_delivered_to_a_link_paused_here_is_taken_for_its_removals_alone(server, peer):
+    """§4.3.6, S11.4: a link paused here takes only the removals of a change delivered to it,
+    though the peer didn't say it is paused there too; its sequence stays where the last full
+    exchange left it, and the answer says so."""
+    src = Source()
+    link_id = _link(server, state="paused", gotSeq=3, peerKey=src.public)
+    _items(server, link_id, "r1", "r2")
+    change = changes.sign(src.key, {"seq": 4, "asOf": NOW.isoformat(), "removed": ["r1"]})
+    assert _delivered(server, link_id, {"change": change}) == {"have": 3}
+    assert _items(server, link_id) == ["r2"]
+    assert (_row(server, link_id).gotSeq, _row(server, link_id).needsFull) == (3, False)
+
+
+def test_a_receipt_delivered_ahead_of_its_change_is_taken_with_it_and_not_fetched(
+    server, peer, monkeypatch
+):
+    """§4.3.4, S11.4: a receipt the peer sent before the change naming it is the change's,
+    under the name it was kept by; it is neither fetched nor waited for, and nothing is held
+    for the link once the change is taken. The answer is the change's `have`."""
+    from moolakata.links import routes
+
+    src = Source()
+    link_id = _link(server, peerKey=src.public, copyPublicKey="Y29weQ")
+    monkeypatch.setattr(routes, "DELIVERED", routes.Delivered())
+    routes.DELIVERED.put(link_id, "Rcpt_1", "kept.mkr")
+    fetched = []
+
+    def iter_file(srv, address, peer_key, file_id, digest_out, pins=None):
+        fetched.append(file_id)
+        raise UNREACHABLE
+
+    monkeypatch.setattr(client, "iter_file", iter_file)
+    change = src.change(1, fetch=["Rcpt_1"])
+    assert _delivered(server, link_id, {"change": change}) == {"have": 1}
+    assert fetched == []
+    with server.db.read(unscoped="test") as s:
+        assert list(s.scalars(select(LinkFile).where(LinkFile.linkId == link_id))) == []
+    assert routes.DELIVERED.take(link_id) is None
+
+
+def test_a_link_the_peer_ended_is_ended_here_and_said_so_to_admins(server, peer):
+    """S11.6, S11.8: the peer's signed end ends the link here, named in the admins' activity
+    as the other server's doing, about that link."""
+    link_id = _link(server)
+    before = _activity_ids(server)
+    manage.answer_end(server, _row(server, link_id))
+    assert _row(server, link_id).state == "ended"
+    assert _activity_since(server, before) == [("link.ended-by-peer", None, "link", link_id, True)]
+
+
+def test_a_pause_ends_on_its_own_from_the_instant_it_runs_out(server, peer):
+    """S11.7.2: a paused link whose pause has run out, at its instant or before, resumes on
+    its own, naming no admin; one whose pause runs on, or that names no end, stays paused.
+    A link not paused, or a removed one, holding an end that has passed is left as it is
+    (nothing keeps one so; the query says so all the same)."""
+    due = _link(server, state="paused", pausedUntil=NOW)
+    later = _link(server, state="paused", pausedUntil=NOW + dt.timedelta(seconds=1))
+    endless = _link(server, state="paused")
+    ended = _link(server, state="ended", pausedUntil=EARLIER)
+    removed = _link(server, state="paused", pausedUntil=EARLIER, deletedAt=EARLIER)
+    before = _activity_ids(server)
+    assert manage.resume_due(server) == 1
+    states = [_row(server, i).state for i in (due, later, endless, ended, removed)]
+    assert states == ["active", "paused", "paused", "ended", "paused"]
+    assert _activity_since(server, before) == [("link.resumed", None, "link", due, True)]
+
+
+def test_the_hourly_run_exchanges_every_link_that_exchanges_and_no_other(server, peer, monkeypatch):
+    """S11.4, S11.1.2: active links, paused ones for their removals, and those joined here
+    waiting for the other server's admin; never an invitation, a request, an ended link or a
+    removed one, though the exchange would turn those away too. One that fails stops none of
+    the others."""
+    links = {
+        state: _link(server, state=state, address=f"https://{state}.test")
+        for state in ("active", "paused", "pending", "invited", "requested", "ended")
+    }
+    _link(server, address="https://removed.test", deletedAt=EARLIER)
+    asked = []
+    exchange = manage.exchange
+
+    def spied(srv, link_id):
+        asked.append(link_id)
+        return exchange(srv, link_id)
+
+    monkeypatch.setattr(manage, "exchange", spied)
+    peer.answer = _refusing(UNREACHABLE)
+    manage.exchange_all(server)
+    assert sorted(asked) == sorted(links[s] for s in ("active", "paused", "pending"))
+    assert sorted(a for a, path, _ in peer.calls if path == "/link/v1/exchange") == [
+        "https://active.test",
+        "https://paused.test",
+        "https://pending.test",
+    ]
