@@ -31,3 +31,31 @@ Proof: `pguerrant/MoolaKata:47342755179` (success): killed 28, survived 10, not 
 Doubts:
 1. Possible bug outside this batch: `system_resolver` keeps only `info[4][0]`, dropping an IPv6 scope, so a name an admin allowed by name that resolves to a link-local `fe80::…` address is dialed without its interface and fails (EINVAL; tried here). Not settled here (`system_resolver` has no survivor in this batch); maybe a question for the owner.
 2. The rounding-mode test changes the thread's context in place (`getcontext().rounding`, restored in `finally`); it kills the `rounding=None` changes only because money.py's `setcontext(CONTEXT)` makes CONTEXT the importing thread's context, as it is in pytest's main thread and the proof's. If that reads as contrived, those four (to_cents 3, 6, quantity 2, 5) are `equivalent:` instead (CONTEXT already rounds half to even).
+
+## Batch 38
+
+Files: `web/server/tests/test_net.py`. Main merged in first (notes 17: #802 merged; c4552e27).
+
+Counts (32): killed 22, standing 0, queued 10, bug 0, still left 0.
+
+Killed: _Stream.start_tls 4, 7, 27, 29, 30 (a handshake keeps its time limit; a pinned connection names the key it met: the TLS connection is a stand-in presenting a real self-signed certificate, the outside boundary); _Backend.connect_tcp 7, 9, 10, 11, 14, 15, 16 (the socket goes to the checked address with the port, time limit, local address and options asked: httpcore's `SyncBackend.connect_tcp`, the socket opener, stands in); _Decoded.__init__ 13 (an answer named gzip but wrapped as zlib is refused); _Decoded.__iter__ 2, 11, 28, 35, 40 (an answer of exactly the ceiling, its stream's end in a second piece, is read whole in every coding, a byte more refused), 32 (a deflate answer breaking after its first piece is a decoding error, never retried as raw), 10, 12, 27 (an answer is never inflated past the ceiling and a byte: peak memory under `tracemalloc`, 2.0x the ceiling on the code, 5x and 78x on the changes, bound 3.5x).
+
+Queued:
+- `moolakata.net.xǁ_Backendǁconnect_tcp__mutmut_3`: equivalent: the port reaches only the resolver, whose addresses don't depend on it (batch 37's Guard.check 27, Using.check 2).
+- `moolakata.net.xǁ_Decodedǁ_too_large__mutmut_1`: equivalent: unread text: every caller reports a network error by its type alone (prices' sources, bitcoin's sources, links' `_unreachable`); certs only logs it.
+- `moolakata.net.xǁ_Decodedǁ__iter____mutmut_19`: equivalent: unread text, as _too_large 1.
+- `moolakata.net.xǁ_Decodedǁ__iter____mutmut_13`: equivalent: zlib is asked for one byte more: an answer past the ceiling is refused either way, holding at most a byte more.
+- `moolakata.net.xǁ_Decodedǁ__iter____mutmut_30`: equivalent: as iter 13, in the raw-deflate retry.
+- `moolakata.net.xǁ_Decodedǁ__iter____mutmut_29`: equivalent: the raw-deflate retry runs only on the first piece, where `size` is 0, so `max - size + 1` and `max + size + 1` are the same.
+- `moolakata.net.xǁ_Decodedǁ__iter____mutmut_31`: equivalent: `first` is read only as a truth value, and None is false as False is.
+- `moolakata.net.xǁ_Decodedǁ__iter____mutmut_38`: equivalent: `flush()` never gives a byte here: each piece is given room for all it decodes to up to the ceiling and a byte, and one that fills that room is refused already, so nothing is left for flush (tried on 600 random answers in three wrappings); `size = len(out)` adds 0 either way. (`remove:` the flush's size check, keeping the flush, if the owner likes; iter 40 is killed only because the check is there, on an answer of exactly the ceiling.)
+- `moolakata.net.xǁ_Decodedǁ__iter____mutmut_39`: equivalent: as iter 38.
+- `moolakata.net.x_tls_context__mutmut_3`: equivalent: `SSLContext.check_hostname` is set from a truth value, so None sets it False (checked; notes 18: a change the library ignores).
+
+Also (not counted, notes 3): connect_tcp 10, 11, 16, killed by a direct test, are code no caller reaches differently: shape: `_Network`'s pool is built with no local address or socket options, so httpcore always passes None for both.
+
+Proof: `pguerrant/MoolaKata:47380996537` (success): killed 22, survived 10. Every change counted killed shows killed; the 10 survived are the queued ones. Its stats stage passed with main merged in (notes 17).
+
+Doubts:
+1. The memory test (iter 10, 12, 27) reads peak memory with `tracemalloc` and leans on CPython's zlib taking about twice a piece's output while it joins its buffers (2.0x the ceiling on the code). The 3.5x bound leaves about 1.5x of room on each side (5x on iter 12). If that reads as too fragile, the three are `mark:` instead, since nothing but memory tells them apart.
+2. The flush block's size check (iter 38, 39 equivalent) matters only at exactly the ceiling (iter 40). The owner may prefer to drop the check and keep the flush.
