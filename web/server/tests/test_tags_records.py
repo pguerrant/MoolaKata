@@ -119,3 +119,29 @@ def test_a_tag_put_on_an_item_is_new_unless_that_tag_is_already_on_that_item(wor
     s.flush()
     assert not tags.add_on(s, "transaction", a, work.id), "already on"
     assert tags.of(s, "transaction", jane, [a, b]) == {a: [coffee, work], b: [work]}
+
+
+def test_a_tag_deleted_takes_itself_off_its_live_items_at_its_own_instant(world, monkeypatch):
+    """S2.6: a tag deleted comes off everything that carried it, by its owner and at the one
+    instant of its own deletion; another tag on the item stays, and a link taken off earlier
+    keeps when and by whom."""
+    s, jane, john, a, b = world
+    work, coffee = tags.make(s, jane, "work"), tags.make(s, jane, "coffee")
+    for item, tag in ((a, work), (a, coffee), (b, work)):
+        tags.add_on(s, "transaction", item, tag.id)
+    s.flush()
+    links = {(x.transactionId, x.tagId): x for x in s.query(TransactionTag)}
+    earlier = dt.datetime(2026, 8, 1, tzinfo=dt.UTC)
+    links[b, work.id].mark_deleted(john, earlier)
+    s.flush()
+    # A clock that moves on at every reading, so a second reading can't pass for the first.
+    ticks = itertools.count()
+    start = dt.datetime(2026, 9, 1, tzinfo=dt.UTC)
+    monkeypatch.setattr(clock, "now", lambda: start + dt.timedelta(seconds=next(ticks)))
+    tags.dropped_with(s, work, jane)
+    s.flush()
+    assert (work.deletedAt, work.deletedById) == (start, jane)
+    assert (links[a, work.id].deletedAt, links[a, work.id].deletedById) == (start, jane)
+    assert (links[b, work.id].deletedAt, links[b, work.id].deletedById) == (earlier, john)
+    assert not links[a, coffee.id].deleted
+    assert tags.of(s, "transaction", jane, [a, b]) == {a: [coffee]}
