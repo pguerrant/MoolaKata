@@ -240,3 +240,41 @@ Doubts:
   nonce's length would then kill 2 and 3 rather than mark them.
 - The header-name case changes (42, 43, 47, 48) are `equivalent:` by Starlette's lowercasing,
   not by a mark: no test can see them through a response.
+
+## Batch 61
+
+Files: `web/server/tests/test_static.py` (2 new tests; `test_an_old_version_is_not_found`
+replaced by a whole-answer test of the same request).
+
+Counts (48): killed 42, standing 0, queued 6, bug 0, still left 0.
+
+Killed: `Static.file` 4, 5, 9, 13 to 16, 19 (a file of another version is 404 `old-version`
+"The app was upgraded; reload the page.", sent `no-store`, compared without case as RFC 9111
+§5.2 says); 31, 32 (an empty or `.` part is not found even where it leads to a served file);
+35, 36, 41 to 45, 54, 55, 60 to 64, 76, 77, 82 to 86, 95, 102 to 104, 110, 117 to 119 (every
+other refusal is the same 404 `not-found` "Not found" with no headers: outside the served
+folders, vendor's own files, the kit's tests and pages, missing, of no served type); 51, 52
+(an unpacked vendor file, three parts, is served); 120 (the dev server reads a file afresh on
+each request). A hand-made `ui` folder in `tmp_path` and the `bare_client`; no stubs.
+
+Queued:
+- `moolakata.static.xǁStaticǁfile__mutmut_17`: equivalent: header names are case-insensitive and Starlette lowercases them as it builds the response, so the same `cache-control` is sent (as batch 60's 42).
+- `moolakata.static.xǁStaticǁfile__mutmut_18`: equivalent: as 17, `CACHE-CONTROL`.
+- `moolakata.static.xǁStaticǁfile__mutmut_20`: equivalent: cache directives compare without case (RFC 9111 §5.2), so `NO-STORE` is `no-store` to every cache (notes 18: not killed by a test stricter than the real judge).
+- `moolakata.static.xǁStaticǁfile__mutmut_71`: equivalent: a two-part `kit/tests` or `kit/pages` is a folder or a file with no suffix, refused later as not found with the same problem, so `>= 2` answers the same.
+- `moolakata.static.xǁStaticǁfile__mutmut_140`: equivalent: as 17, for the served file's `cache-control`.
+- `moolakata.static.xǁStaticǁfile__mutmut_141`: equivalent: as 17, `CACHE-CONTROL`.
+
+Proof: `pguerrant/MoolaKata:47416644966` (run succeeded): killed 42, survived 6 (the six queued
+above); every killed one as counted.
+
+Doubts:
+- The static files' problem words ("Not found", "The app was upgraded; reload the page.") are
+  pinned as a refusal's text, as batch 59's were, though no screen reads them (the module
+  loader and the help pane throw their own error); only a person opening the address sees
+  them. If you rule them unread text (notes 4), the text-only changes (13 to 15, 43 to 45,
+  62 to 64, 84 to 86, 102 to 104, 117 to 119) become `equivalent:` and the `None` ones stay
+  killed (S13.8.3: every problem has a `detail`).
+- The `no-store` on the old-version answer is no requirement's word (S17.3.5 names `no-store`
+  only for `index.html`); it is pinned as the code's stated rule (the address names a version
+  the server may serve again). If it is a choice, it could be named in S17.3.5.
