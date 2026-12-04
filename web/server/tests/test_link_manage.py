@@ -1355,3 +1355,135 @@ def test_a_receipt_goes_sealed_to_the_peers_copy_over_the_pinned_certificate_the
     assert not path.exists()
     fetch = [data["change"]["fetch"] for _, p, data in peer.calls if p == "/link/v1/deliver"]
     assert fetch == [[rid]]
+
+
+# ---------- an exchange answered here, and the parts pulled after it (S11.4, link-protocol.md §4.3)
+
+
+@pytest.fixture
+def pending(monkeypatch) -> dict:
+    """The parts of large changes kept for peers to pull, empty for the test alone."""
+    monkeypatch.setattr(manage, "PENDING", {})
+    return manage.PENDING
+
+
+def _answered(srv, link_id: str, body: dict, version: str | None = None) -> dict:
+    return manage.answer_exchange(srv, _row(srv, link_id), body, version)
+
+
+def _next(srv, link_id: str, **body) -> dict:
+    return manage.answer_next(srv, _row(srv, link_id), body)
+
+
+NOTHING = {"change": None, "more": 0}
+
+
+def test_an_exchange_answered_here_says_where_this_side_is_and_keeps_the_peers_version(
+    server, peer, pending
+):
+    """§4.3.3: an active link's answer carries this side's directory, its state, version,
+    `have`, and whether it wants everything; its copy key only once it has one (§4.3.2). A
+    peer naming no `have` has nothing yet, and with nothing shared nothing goes. The exchange
+    is a good call: the failure and the refusal the link showed are over (S12.11.1, S11.7),
+    and the peer's version is kept, or the one before when it names none."""
+    link_id = _link(
+        server,
+        gotSeq=5,
+        needsFull=True,
+        lastError="it failed",
+        failingSince=EARLIER,
+        refusal="it refused",
+        peerVersion="0.9.0",
+    )
+    out = _answered(server, link_id, PEERS, "1.2.0")
+    assert out == {
+        **_directory(server),
+        "state": "active",
+        "version": server.version,
+        "have": 5,
+        "wantFull": True,
+    }
+    row = _row(server, link_id)
+    assert (row.lastOkAt, row.failingSince, row.lastError, row.refusal, row.peerVersion) == (
+        NOW,
+        None,
+        None,
+        None,
+        "1.2.0",
+    )
+    with server.db.tx(unscoped="test") as s:
+        s.get(Link, link_id).copyPublicKey = "Y29weQ"
+    assert _answered(server, link_id, {**PEERS, "have": 0})["copyKey"] == "Y29weQ"
+    assert _row(server, link_id).peerVersion == "1.2.0"
+
+
+def test_a_peer_paused_there_is_answered_with_removals_alone_and_its_pull_dropped(
+    server, peer, pending
+):
+    """§4.3.6, S11.7.2: a peer paused there asks for removals alone; the answer carries no
+    directory and says so, the link shows the peer paused, and a large change it was pulling
+    is dropped: its next part is no longer there to ask for."""
+    link_id = _link(server, gotSeq=2)
+    pending[link_id] = [{"seq": 3}]
+    out = _answered(server, link_id, {"have": 2, "registryOnly": True})
+    assert out == {
+        "state": "active",
+        "version": server.version,
+        "have": 2,
+        "wantFull": False,
+        "registryOnly": True,
+    }
+    assert _row(server, link_id).lastError == manage.PEER_PAUSED
+    assert _next(server, link_id, have=2) == NOTHING
+
+
+def test_an_exchange_answered_while_paused_here_carries_what_is_no_longer_shared(
+    server, peer, pending
+):
+    """§4.3.6, S11.4: answered while active, the change goes whole with no part left, and
+    the admins' activity names the link (S11.8); answered while paused here, the answer
+    carries the items no longer shared, whole, and the activity says how many it removed."""
+    link_id = _link(server)
+    jane, acct, kim = _shared_with_kim(server, link_id)
+    before = _activity_ids(server)
+    out = _answered(server, link_id, {**PEERS, "have": 0})
+    assert (out["change"]["seq"], out["more"]) == (1, 0)
+    assert _served_details(server, before) == [
+        (link_id, {"count": 1, "shares": ["Jane's account for Kim Lee"]})
+    ]
+    assert share(jane, "account", acct["id"], users={kim: "none"}).status_code == 200
+    with server.db.tx(unscoped="test") as s:
+        s.get(Link, link_id).state = "paused"
+    before = _activity_ids(server)
+    out = _answered(server, link_id, {"have": 1})
+    assert (out["change"]["removed"], out["more"], out["registryOnly"]) == ([acct["id"]], 0, True)
+    assert _served_details(server, before) == [(link_id, {"count": 1, "shares": []})]
+
+
+def test_a_large_change_is_pulled_a_part_at_a_time_each_by_the_part_before(
+    server, peer, pending, monkeypatch
+):
+    """§4.3.3, S11.4: a large change's first part goes in the answer, saying how many are
+    left; each next part goes only to a peer whose `have` is the part before (none named: it
+    has nothing), anything else dropping the pull until its next exchange; once the last part
+    went nothing is kept, and nothing is left to ask for."""
+    link_id = _link(server)
+    _shared_with_kim(server, link_id)
+    # A part size no requirement names, made tiny: each document is a part of its own.
+    monkeypatch.setattr(serve, "PART_BYTES", 1)
+    out = _answered(server, link_id, {**PEERS, "have": 0})
+    n = _row(server, link_id).sentSeq
+    assert n > 2, "the change is in several parts"
+    assert (out["change"]["seq"], out["more"]) == (1, n - 1)
+    assert _next(server, link_id) == NOTHING  # a peer naming no `have` has none of the parts
+    assert _next(server, link_id, have=1) == NOTHING  # the pull was dropped
+
+    out = _answered(server, link_id, {**PEERS, "have": 0})  # it starts again
+    assert (out["change"]["seq"], out["more"]) == (n + 1, n - 1)
+    pulled = [
+        (got["change"]["seq"], got["more"])
+        for got in (_next(server, link_id, have=seq) for seq in range(n + 1, 2 * n))
+    ]
+    assert pulled == [(seq + 1, 2 * n - seq - 1) for seq in range(n + 1, 2 * n)]
+    assert link_id not in pending
+    assert _next(server, link_id, have=2 * n) == NOTHING
