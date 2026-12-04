@@ -159,3 +159,23 @@ Doubts:
 - I tried each change first on a scratch copy of `src/moolakata` (notes item 1) and deleted the copy afterwards. Exactly the 2 queued changes survived.
 - Mutants 107 and 108 (`link.state == "paused"` in `removals`) are killed only by a link paused here while its exchange call is out: in a plain exchange the paused link's body asks `registryOnly`, and the peer's answer then carries it, so `out.get("registryOnly")` alone would decide. The test makes the race with the pause inside the stand-in's answer.
 - Mutant 50 (`copyKey` sent always, as null) is killed by pinning the body without the key: link-protocol.md §4.3.2 says it is absent before the copy has one. The peer's `_copy_key` reads null and absent alike, so the difference is the protocol's wording rather than an output the peer acts on.
+
+## Batch 25
+
+Files: `web/server/tests/test_link_manage.py` (added, for `_rest_of_exchange` through `manage.exchange`: a `Source` (the peer's link key, its changes signed with it), `_pulled` (the peer answering the exchange, then each `next` with the next of its parts and none once they run out, and each delivered part with a `have` the test chooses), `_after_exchange` and `_served`; `test_the_peers_change_is_pulled_part_by_part_until_it_says_none_is_left` (a whole change asks no `next`; a three-part one asks two, each by the `have` reached), `test_a_part_the_peer_no_longer_has_ends_the_pull_and_this_sides_change_still_goes`, `test_a_receipt_that_cant_be_fetched_is_asked_for_once_in_an_exchange` (a receipt the first part names that fails is not asked for again at the pull's end when a second part came; the next exchange asks), `test_the_peer_gets_everything_when_it_asks_and_nothing_when_it_has_all_this_side_has` (the peer's `wantFull` and `have`; its refusal over either way; `link.served` only when something went), `test_a_part_the_peer_missed_stops_this_sides_change_there` (an account shared with a remote user, `serve.PART_BYTES` made 1 so each document is a part; the peer takes the first part and misses the second: two delivered, the rest wait, its refusal over, `link.served` with the first part's one item)).
+
+Counts (34): killed 33, standing 0, queued 1, bug 0, still left 0.
+
+Queued:
+
+- `moolakata.links.manage.x__rest_of_exchange__mutmut_9` (line 720, `tried |= receive.take(...)` → `tried = ...`): equivalent: `tried` is the empty set made two lines before, and `receive.take` returns a set of its own (`set(failed)`, or a new `set()`), so assigning it holds the same receipts as joining it to an empty set; the later `|=` adds to that set, which nothing else holds.
+
+Proof: `pguerrant/MoolaKata:47411821349`, killed 33, survived 1 (exactly the 1 queued), in about 53 minutes.
+
+Doubts:
+
+- I tried each change first on a scratch copy of `src/moolakata` (notes item 1) and deleted the copy afterwards. Exactly the 1 queued change survived.
+- Stand-ins at outside boundaries only (notes 6): the peer at `client.call`, as in batches 19 to 24, and the peer's receipt download at `client.iter_file` (raising unreachable). The peer's changes are real ones signed with a key the test holds, taken by the real `receive.take`; this side's are the real `serve.change_for`'s.
+- `serve.PART_BYTES` (a size no requirement names) is set to 1 in the missed-part test so a single shared account makes several parts, as `test_links.py`'s large-change test sets it to 2000; the test pins the order and stop, not the size.
+- The code records `link.served` for the first part even when the peer missed that very part (a single part not taken). The tests pin it only where the first part was taken (mutant 137 is killed by a second part missed after the first was taken), so that case stays unpinned; the owner may want `link.served` only for a part the peer took.
+- The protocol (link-protocol.md §4.3.3) names a `cursor` for the parts still to come; the code and these tests use `more`, a count. Not this batch's to settle, noted for the links area PR.
