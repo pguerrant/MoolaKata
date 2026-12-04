@@ -278,3 +278,57 @@ Doubts:
 - The `no-store` on the old-version answer is no requirement's word (S17.3.5 names `no-store`
   only for `index.html`); it is pinned as the code's stated rule (the address names a version
   the server may serve again). If it is a choice, it could be named in S17.3.5.
+
+## Batch 62
+
+Files: `web/server/tests/test_static.py` (1 new test; `test_an_installation_without_the_demo_says_so`
+now asserts the problem's code and errors too, a `DEMO_CSP` import),
+`web/server/tests/test_tags_records.py` (new, 6 tests and a `world` fixture: no `test_tags.py`
+existed, and `test_tag_uses.py` is S12.18.12's, `ui/tags.py`'s, notes item 15).
+
+Counts (35): killed 23, standing 0, queued 12, bug 0, still left 0.
+
+Killed: `Static.demo_page` 3, 9, 10 (no demo is 404 `not-found` "The demo is not part of this
+installation.", the words a person opening `/demo` sees: batch 61's ruling); 15, 18, 20 (the
+demo is sent as `text/html; charset=utf-8` whatever its file is named: a suffixless `demo` file
+in `tmp_path`); 22, 25 (`no-cache`); `clean` 8 (a 40-character tag is kept); `named` 5, 7 (by
+name only the owner's live tag); `owned` 1 to 3, 10, 11 (another's or a deleted tag is refused
+"Tags of your own." at `tagIds` unless told); `of` 11, 13 (an item's tags are the owner's on
+that item); `set_on` 9 (another's tags on the item stay his), 40, 42 (what one change takes
+off is deleted at the instant what it puts on is made, by its owner); `add_on` 6, 7 (a tag is
+already on only when that tag is on that item). Records: Jane's account and two transactions
+through the API, tags and links through `tags` in an unscoped session (the owner filters
+restating the scoping, tested unscoped). Stub at an outside boundary: `clock.now` (the time
+source) made to move on at every reading in the `set_on` test.
+
+Queued:
+- `moolakata.static.xǁStaticǁdemo_page__mutmut_21`: equivalent: a media type and its charset compare without case (RFC 9110 §8.3.1, §8.3.2), so `TEXT/HTML; CHARSET=UTF-8` is the same type to every browser (notes 18).
+- `moolakata.static.xǁStaticǁdemo_page__mutmut_23`: equivalent: header names are case-insensitive and Starlette lowercases them as it builds the response, so the same `cache-control` is sent (as batch 60's 42).
+- `moolakata.static.xǁStaticǁdemo_page__mutmut_24`: equivalent: as 23, `CACHE-CONTROL`.
+- `moolakata.static.xǁStaticǁdemo_page__mutmut_26`: equivalent: cache directives compare without case (RFC 9111 §5.2), so `NO-CACHE` is `no-cache` to every cache (as batch 61's 20).
+- `moolakata.static.xǁStaticǁdemo_page__mutmut_28`: equivalent: as 23, for `content-security-policy`.
+- `moolakata.static.xǁStaticǁdemo_page__mutmut_29`: equivalent: as 23, `CONTENT-SECURITY-POLICY`.
+- `moolakata.tags.x_owned__mutmut_9`: equivalent: without the ids filter every live tag of the owner is read, but the answer is built from the ids asked alone, so the same tags or the same refusal come back.
+- `moolakata.tags.x_of__mutmut_16`: equivalent: SQLAlchemy infers the join's ON from each link table's one foreign key to Tag, the same `Tag.id = <link>.tagId` (compiled and compared for all three kinds).
+- `moolakata.tags.x_of__mutmut_18`: equivalent: as 16.
+- `moolakata.tags.x_set_on__mutmut_11`: equivalent: as `of` 16.
+- `moolakata.tags.x_set_on__mutmut_13`: equivalent: as `of` 16.
+- `moolakata.tags.x_set_on__mutmut_15`: equivalent: `select(entity, None)` selects a NULL in place of the Tag, whose join still filters by owner; the loop drops that second column (`for row, _`).
+
+For the area PR (notes 3; killed above, not counted again):
+- remove: `demo_page`'s `media_type` is what Starlette guesses from the installed demo's name
+  (`MoolaKata-mock.html`: `text/html`, charset added), so 15 and 18 can't differ through the
+  one caller; the direct test pins it for a file of any name. Kept as the stated rule unless
+  you'd rather drop the argument.
+
+Proof: `pguerrant/MoolaKata:47422782542` (run succeeded): killed 23, survived 10, not run 2
+(`of` 16, 18, queued above: no test mapped to the join's line in the run's map); every killed
+one as counted.
+
+Doubts:
+- `set_on` 40 and 42 are killed by "one change, one instant" (the dropped link's `deletedAt`
+  equals the new link's `createdAt`), the code taking `now` once for both; with a real clock
+  the two readings differ by microseconds only. If that is no rule, they are `equivalent:`.
+- The demo's `no-cache` is no requirement's word (S13.7.7 names only its CSP); pinned as the
+  code's stated rule (the mockup changes with a release under one address), as batch 61's
+  `no-store`.
