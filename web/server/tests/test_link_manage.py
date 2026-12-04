@@ -11,9 +11,10 @@ import pytest
 from conftest import make_user
 from sqlalchemy import select
 
-from moolakata import certs, clock, ids, settings
+from moolakata import certs, clock, ids, people, settings
 from moolakata.links import client, keys, manage, signing
 from moolakata.store.entities.core import Activity, Secret
+from moolakata.store.entities.education import Person
 from moolakata.store.entities.links import Link
 from moolakata.store.entities.users import User
 
@@ -489,11 +490,40 @@ def test_joining_again_puts_the_old_link_aside_removed_by_the_admin_who_joined(
     before = _activity_ids(server)
     link = manage.join(server, inviter.code(), admin)
     row = _row(server, old)
-    assert (row.state, row.deleted, row.deletedById) == ("ended", True, admin)
+    assert (row.state, row.deleted, row.deletedById, row.codeHash) == ("ended", True, admin, None)
     ended = [("link.ended", admin, "link", old, True)] if broken else []
     assert sorted(_activity_since(server, before)) == sorted(
         [*ended, ("link.requested", admin, "link", link.id, True)]
     )
+
+
+def test_joining_a_server_whose_old_link_was_put_aside_leaves_that_one_as_it_was(
+    server, peer, inviter
+):
+    """S11.6: a link put aside is no link with that server any more: joining it again is no
+    link again, and the old one stays removed when and by whom it was."""
+    old = _link(server, "ended", peerKey=keys.b64(inviter.key))
+    with server.db.tx(unscoped="test") as s:
+        s.get(Link, old).mark_deleted(None, EARLIER)  # put aside by the peer's own join
+    before = _activity_ids(server)
+    link = manage.join(server, inviter.code(), _admin(server))
+    row = _row(server, old)
+    assert (row.deleted, row.deletedAt, row.deletedById) == (True, EARLIER, None)
+    assert _activity_since(server, before) == [
+        ("link.requested", _admin(server), "link", link.id, True)
+    ]
+
+
+def test_linking_again_names_only_a_link_ended_now_for_its_copy_to_be_forgotten(server):
+    """S11.6: a broken link ended to link again has its copy forgotten after, so its id comes
+    back; an ended one put aside had its copy forgotten when it ended, and no link is none."""
+    key, ended_key, broken_key = _new_key(), _new_key(), _new_key()
+    ended = _link(server, "ended", peerKey=keys.b64(ended_key))
+    broken = _link(server, "active", peerKey=keys.b64(broken_key), brokenAt=EARLIER)
+    with server.db.tx(unscoped="test") as s:
+        got = [manage._link_again(s, k) for k in (key, ended_key, broken_key)]
+    assert got == [None, None, broken]
+    assert [_row(server, i).deleted for i in (ended, broken)] == [True, True]
 
 
 # ---------- an invitation answered (S11.1.2, link-protocol.md §4.1)
@@ -615,3 +645,117 @@ def test_a_peers_user_with_an_empty_email_is_kept_with_none(server):
         manage.apply_directory(s, link, {"users": [{"id": "u1", "username": "kim", "email": ""}]})
         u = s.scalars(select(User).where(User.linkId == link_id)).one()
         assert (u.remoteId, u.username, u.email) == ("u1", "kim", None)
+
+
+def _remote_users(srv, link_id: str) -> dict[str, dict]:
+    """A link's remote users by their id there: each one's own fields and its person's."""
+    with srv.db.read(unscoped="test") as s:
+        out = {}
+        for u in s.scalars(select(User).where(User.linkId == link_id)):
+            p = s.get(Person, u.personId)
+            out[u.remoteId] = {
+                "id": u.id,
+                "username": u.username,
+                "displayName": u.displayName,
+                "email": u.email,
+                "active": u.active,
+                "alertEmails": u.alertEmails,
+                "deletedAt": u.deletedAt,
+                "person": (p.id, p.name, p.sex, p.ownerId),
+            }
+        return out
+
+
+def _apply(srv, link_id: str, users: list[dict]) -> None:
+    with srv.db.tx(unscoped="test") as s:
+        manage.apply_directory(s, s.get(Link, link_id), {"users": users})
+
+
+KIM = {
+    "id": "u1",
+    "username": "kim",
+    "displayName": "Kim Lee",
+    "email": "kim@peer.test",
+    "sex": "female",
+}
+
+
+def test_a_peers_new_users_are_kept_as_remote_users_each_with_a_person_of_its_own(server):
+    """§4.2, S10.10.1: each user a peer lists is kept once, by its id there, named by its display
+    name, else its username, else "?" (its username then its id); it gets no alert emails here
+    (S12.11.1), and has a person of its own, owned by no one here, with its name and sex. A
+    user listed twice is kept as first listed, and the users after it are kept all the same."""
+    link_id = _link(server)
+    _apply(
+        server,
+        link_id,
+        [KIM, {**KIM, "username": "twice"}, {"id": "u2", "username": "lou"}, {"id": "u3"}],
+    )
+    got = _remote_users(server, link_id)
+    fields = {k: {f: v for f, v in u.items() if f not in ("id", "person")} for k, u in got.items()}
+    common = {"active": True, "alertEmails": "none", "deletedAt": None}
+    assert fields == {
+        "u1": {"username": "kim", "displayName": "Kim Lee", "email": "kim@peer.test", **common},
+        "u2": {"username": "lou", "displayName": "lou", "email": None, **common},
+        "u3": {"username": "u3", "displayName": "?", "email": None, **common},
+    }
+    assert {k: u["person"][1:] for k, u in got.items()} == {
+        "u1": ("Kim Lee", "female", None),
+        "u2": ("lou", "male", None),
+        "u3": ("?", "male", None),
+    }
+
+
+def test_a_peers_user_is_updated_in_place_its_own_person_with_it(server):
+    """§4.2: a user listed again is the same remote user, with what the peer now sends: its
+    names (one not sent keeps the one kept before), its email (none sent: none), and its own
+    person's name and sex (S10.10.1)."""
+    link_id = _link(server)
+    _apply(server, link_id, [KIM])
+    was = _remote_users(server, link_id)["u1"]
+    new = {"id": "u1", "username": "kimmy", "displayName": "Kim Park", "email": "kp@peer.test"}
+    _apply(server, link_id, [{**new, "sex": "male"}])
+    now = _remote_users(server, link_id)["u1"]
+    assert (now["id"], now["person"][0]) == (was["id"], was["person"][0])
+    assert (now["username"], now["displayName"], now["email"]) == (
+        "kimmy",
+        "Kim Park",
+        new["email"],
+    )
+    assert now["person"][1:] == ("Kim Park", "male", None)
+    _apply(server, link_id, [{"id": "u1", "sex": "female"}])
+    now = _remote_users(server, link_id)["u1"]
+    assert (now["username"], now["displayName"], now["email"]) == ("kimmy", "Kim Park", None)
+    assert now["person"][1:] == ("Kim Park", "female", None)
+
+
+def test_a_peers_user_joined_to_a_person_here_leaves_that_person_as_it_is(server):
+    """S10.10.1: once a remote user is joined to a person here, that person is this server's,
+    changed only here: the peer's new name and sex are the remote user's alone."""
+    admin = _admin(server)
+    link_id = _link(server)
+    _apply(server, link_id, [KIM])
+    with server.db.tx(unscoped="test") as s:
+        here = people.make(s, "Kim Lee", "female", owner_id=admin)
+        remote = s.scalars(select(User).where(User.linkId == link_id)).one()
+        people.join(s, admin, here, remote)
+        here_id = here.id
+    _apply(server, link_id, [{**KIM, "displayName": "Kim Park", "sex": "male"}])
+    got = _remote_users(server, link_id)["u1"]
+    assert got["displayName"] == "Kim Park"
+    assert got["person"] == (here_id, "Kim Lee", "female", admin)
+
+
+def test_ending_a_link_removes_its_users_now_and_one_gone_before_stays_gone_since_then(
+    server, peer, monkeypatch
+):
+    """S10.3.3, S11.6: a link ended here removes its remote users at that moment; one already
+    removed when it left the peer's directory keeps when that was."""
+    link_id = _link(server)
+    monkeypatch.setattr(clock, "_fixed", EARLIER)
+    _apply(server, link_id, [KIM, {"id": "u2", "username": "lou"}])
+    _apply(server, link_id, [KIM])
+    monkeypatch.setattr(clock, "_fixed", NOW)
+    manage.set_state(server, link_id, _admin(server), "ended")
+    got = _remote_users(server, link_id)
+    assert {k: u["deletedAt"] for k, u in got.items()} == {"u1": NOW, "u2": EARLIER}
