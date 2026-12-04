@@ -90,11 +90,13 @@ class Peer:
 
     def __init__(self):
         self.calls: list[tuple[str, str, dict | None]] = []
+        self.pins: list[frozenset[str] | None] = []  # the certificate keys each call pinned
         self.answer = lambda path, data: {"ok": True}
         self.presents: str | None = None
 
     def call(self, srv, address, peer_key, path, data=None, pins=None, seen=None):
         self.calls.append((address, path, data))
+        self.pins.append(pins)
         out = self.answer(path, data)
         if self.presents and seen is not None:
             seen.append(self.presents)
@@ -116,16 +118,15 @@ def _refusing(error: client.LinkError):
     return answer
 
 
+def _new_key() -> bytes:
+    """A peer's link key, its public half raw."""
+    return keys.raw_public(signing.Ed25519PrivateKey.generate().public_key())
+
+
 def _link(srv, state: str = "active", address: str = "https://peer.test", **fields) -> str:
+    fields.setdefault("peerKey", keys.b64(_new_key()))
     with srv.db.tx(unscoped="test") as s:
-        row = Link(
-            id=ids.new_id("Link"),
-            state=state,
-            role="inviter",
-            address=address,
-            peerKey=keys.b64(keys.raw_public(signing.Ed25519PrivateKey.generate().public_key())),
-            **fields,
-        )
+        row = Link(id=ids.new_id("Link"), state=state, role="inviter", address=address, **fields)
         s.add(row)
         return row.id
 
@@ -337,3 +338,159 @@ def test_an_invitation_is_a_link_waiting_for_the_other_server_and_a_code_shown_o
         key = s.scalars(select(Secret).where(Secret.recordType == "Setting")).one()
         assert (key.recordId, key.field, key.setById) == ("link", "privateKey", admin)
     assert _activity_since(server, before) == [("link.invited", admin, "link", link.id, True)]
+
+
+# ---------- joining with a code (S11.1.2, S11.6, link-protocol.md §4.1)
+
+# The inviting server's certificate key, as its code names it.
+THEIRS = "ab" * 32
+
+
+class Inviter:
+    """The inviting server's unsigned hello, as `client.hello` would reach it: `answer` is
+    what it says, and each hello made is kept in `hellos` with the certificate keys it
+    pinned."""
+
+    def __init__(self):
+        self.key = _new_key()
+        self.answer = {"protocol": 3, "key": keys.b64(self.key)}
+        self.hellos: list[tuple[str, frozenset[str] | None]] = []
+
+    def hello(self, srv, address, pins=None):
+        self.hellos.append((address, pins))
+        return self.answer
+
+    def code(self, cert: str | None = THEIRS) -> str:
+        return manage.encode_code(
+            "https://peer.test/", keys.fingerprint(self.key), "one-time", cert
+        )
+
+
+@pytest.fixture
+def inviter(server, peer, monkeypatch) -> Inviter:
+    """The inviting server, answering a join with its version; this server's link address
+    set, and its own certificate's key `OWN`."""
+    i = Inviter()
+    monkeypatch.setattr(client, "hello", i.hello)
+    monkeypatch.setattr(certs, "own_key_read", lambda srv, use="link": OWN)
+    peer.answer = lambda path, data: {"version": "1.4.0"}
+    with server.db.tx(unscoped="test") as s:
+        settings.put(s, "publicUrl", "https://home.test", None)
+    return i
+
+
+def test_joining_checks_the_inviters_key_then_asks_it_to_link_and_waits_for_its_admin(
+    server, peer, inviter
+):
+    """§4.1: the hello and the join both pin the certificate key the code names; the join
+    sends the code's secret, this server's address and its own certificate's key. The link
+    waits for the other admin, keeps the peer's keys, version and protocol, names the admin
+    who joined, counts as a good call now, and the request is in the admins' activity."""
+    admin, before = _admin(server), _activity_ids(server)
+    link = manage.join(server, inviter.code(), admin)
+    assert inviter.hellos == [("https://peer.test/", frozenset([THEIRS]))]
+    assert peer.calls == [
+        (
+            "https://peer.test/",
+            "/link/v1/join",
+            {"code": "one-time", "address": "https://home.test", "t": OWN},
+        )
+    ]
+    assert peer.pins == [frozenset([THEIRS])]
+    row = _row(server, link.id)
+    got = {
+        k: getattr(row, k)
+        for k in (
+            "state",
+            "role",
+            "address",
+            "peerKey",
+            "peerCert",
+            "peerVersion",
+            "peerProtocol",
+            "createdById",
+            "lastOkAt",
+            "brokenAt",
+        )
+    }
+    assert got == {
+        "state": "pending",
+        "role": "joiner",
+        "address": "https://peer.test",
+        "peerKey": keys.b64(inviter.key),
+        "peerCert": THEIRS,
+        "peerVersion": "1.4.0",
+        "peerProtocol": 3,
+        "createdById": admin,
+        "lastOkAt": NOW,
+        "brokenAt": None,
+    }
+    assert _activity_since(server, before) == [("link.requested", admin, "link", link.id, True)]
+
+
+def test_joining_a_server_whose_certificate_is_public_pins_no_key(
+    server, peer, inviter, monkeypatch
+):
+    """A code naming no certificate key, or naming something that isn't one, means the
+    inviter's certificate is public: nothing is pinned, its system roots judge it. This
+    server's own certificate public, the join sends no key of its own."""
+    monkeypatch.setattr(certs, "own_key_read", lambda srv, use="link": None)
+    admin = _admin(server)
+    first = manage.join(server, inviter.code(None), admin)
+    with server.db.tx(unscoped="test") as s:
+        s.get(Link, first.id).state = "ended"
+    second = manage.join(server, inviter.code("not a key"), admin)
+    assert inviter.hellos == [("https://peer.test/", None)] * 2
+    assert peer.pins == [None, None]
+    assert [data for _, _, data in peer.calls] == [
+        {"code": "one-time", "address": "https://home.test"}
+    ] * 2
+    assert (_row(server, first.id).peerCert, _row(server, second.id).peerCert) == (None, None)
+
+
+@pytest.mark.parametrize("other", [True, False], ids=["another key", "no key"])
+def test_a_server_without_the_key_the_code_names_is_sent_nothing(server, peer, inviter, other):
+    """§4.1: the hello's key must be the one whose fingerprint the code carries; another, or
+    none, is refused before the join is sent, and no link is made."""
+    inviter.answer = {"protocol": 3, **({"key": keys.b64(_new_key())} if other else {})}
+    with pytest.raises(client.LinkError) as e:
+        manage.join(server, inviter.code(), _admin(server))
+    assert (e.value.code, e.value.message) == (
+        "fingerprint-mismatch",
+        "The server at that address doesn't have the key the code names: nothing was sent.",
+    )
+    assert peer.calls == []
+    with server.db.read(unscoped="test") as s:
+        assert s.scalars(select(Link)).all() == []
+
+
+def test_joining_a_server_already_linked_is_refused_before_anything_is_sent(server, peer, inviter):
+    """S11.6: a link the two have that is neither ended nor broken is the link they have; a
+    join is refused before the other server is asked."""
+    have = _link(server, peerKey=keys.b64(inviter.key))
+    with pytest.raises(client.LinkError) as e:
+        manage.join(server, inviter.code(), _admin(server))
+    assert (e.value.code, e.value.message) == (
+        "already-linked",
+        "These two servers are already linked.",
+    )
+    assert peer.calls == []
+    assert (_row(server, have).state, _row(server, have).deleted) == ("active", False)
+
+
+@pytest.mark.parametrize(("state", "broken"), [("ended", None), ("active", EARLIER)])
+def test_joining_again_puts_the_old_link_aside_removed_by_the_admin_who_joined(
+    server, peer, inviter, state, broken
+):
+    """S11.6: an ended link with the inviter is put aside for the new one, a broken one ended
+    first (in the admins' activity); either is removed by the admin who joined."""
+    admin = _admin(server)
+    old = _link(server, state, peerKey=keys.b64(inviter.key), brokenAt=broken)
+    before = _activity_ids(server)
+    link = manage.join(server, inviter.code(), admin)
+    row = _row(server, old)
+    assert (row.state, row.deleted, row.deletedById) == ("ended", True, admin)
+    ended = [("link.ended", admin, "link", old, True)] if broken else []
+    assert sorted(_activity_since(server, before)) == sorted(
+        [*ended, ("link.requested", admin, "link", link.id, True)]
+    )
