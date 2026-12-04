@@ -50,3 +50,27 @@ so no output can differ. The judge's `(jt, jf) == (0, 0)` assertion is dropped f
 `test_sandbox.py`. Counts (36) as ruled: killed 21, standing 0, queued 15, bug 0, still left 0.
 Queued besides the five above:
 - `moolakata.sandbox.x__filter__mutmut_34`, `_35`, `_46`, `_47`, `_57`, `_58`, `_78`, `_79`, `_144`, `_145`: equivalent: a jump offset on a load or a return instruction, which the kernel ignores.
+
+## Batch 56
+
+Files: `web/server/tests/test_settings.py` (3 tests and a `refusal` helper).
+
+Counts (36): killed 36, standing 0, queued 0, bug 0, still left 0.
+
+Killed: `_int` 6, 11 to 15 (a whole number takes both ends of its range; past either end it is
+refused "between lo and hi" with "lo or more." or "hi or less."); `_minutes` 1 to 30 (a timing
+takes both ends and its steps, refuses a bool, float, text or None as "a duration in whole
+minutes", and names the end or step it missed as durations, S16.6's 15 minutes to a day in
+steps of 15 minutes; with no step, any whole minute).
+
+Why they survived: every setting's check is built when `settings` is imported, before a
+mutant is chosen, so tests through `coerce` run checks made from the unchanged factories (only
+`_optional_int`, which builds its `_int` per call, reached `_int` at all). The new tests build
+their own checks by calling `_int` and `_minutes` directly (notes item 2).
+
+Proof: `pguerrant/MoolaKata:47358900526`, killed 36; every one as counted.
+
+Doubts:
+- The same import-time building hides the other factories' checks (`_text`, `_optional_int`'s
+  callers aside) from mutants run through `coerce`; later settings batches may want the same
+  direct-call approach.
