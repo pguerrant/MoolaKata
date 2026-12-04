@@ -866,3 +866,187 @@ def test_a_links_pulls_go_one_at_a_time_and_its_answers_never_wait_on_them():
         t.join(30)
     with pulls.answering("lnk_a"):
         pass
+
+
+# ---------- an exchange, as the link keeps its answers (S11.4, S11.7, link-protocol.md §4.3)
+
+
+def _exchanges(*answers):
+    """The peer answering each exchange with the next of `answers` (an answer, or a refusal it
+    raises), each part delivered with its seq as its new `have`, and no further part to pull."""
+    left = list(answers)
+
+    def answer(path, data):
+        if path == "/link/v1/deliver":
+            return {"have": data["change"].get("seq")}
+        if path == "/link/v1/next":
+            return {"change": None, "more": 0}
+        got = left.pop(0)
+        if isinstance(got, Exception):
+            raise got
+        return got
+
+    return answer
+
+
+def _sent(peer: Peer) -> list[dict]:
+    """What this server sent the peer at each exchange call."""
+    return [data for _, path, data in peer.calls if path == "/link/v1/exchange"]
+
+
+def _directory(srv) -> dict:
+    with srv.db.read(unscoped="test") as s:
+        return manage.directory(s)
+
+
+# The other side's answer to an exchange, approved there (§4.3.3).
+PEERS = {"household": {"serverName": "Lees", "name": "The Lees"}, "users": [KIM]}
+
+
+def _answer(state: str = "active", **more) -> dict:
+    if state == "paused":  # a peer paused there answers its removals alone (§4.3.6)
+        return {"state": state, "have": 0, "wantFull": False, "registryOnly": True, **more}
+    return {**PEERS, "state": state, "have": 0, "wantFull": False, **more}
+
+
+def test_a_link_waiting_for_the_other_servers_admin_sends_no_directory_and_waits_quietly(
+    server, peer
+):
+    """§4.1, S11.1.2: a link joined here and not yet approved there sends no directory; the
+    peer's `link-requested` is no failure, so the link shows none, and nothing is raised."""
+    link_id = _link(server, state="pending", gotSeq=4)
+    peer.answer = _exchanges(
+        client.LinkError("link-requested", client.refusal("link-requested", 403))
+    )
+    assert manage.exchange(server, link_id) is None
+    assert _sent(peer) == [{"have": 4, "wantFull": False}]
+    row = _row(server, link_id)
+    assert (row.state, row.lastError, row.failingSince, row.lastOkAt) == (
+        "pending",
+        None,
+        None,
+        None,
+    )
+
+
+@pytest.mark.parametrize("there", ["active", "paused"])
+def test_a_link_approved_over_there_turns_active_and_sends_its_directory_at_once(
+    server, peer, there
+):
+    """S11.1.2, §4.3: the first answer saying the link is active there, or paused there (which
+    it can be only once approved), makes it active here, and this side's directory goes at
+    once in a second exchange; a peer paused there is said so on the link (S11.7.2)."""
+    link_id = _link(server, state="pending")
+    peer.answer = _exchanges(_answer(there), _answer(there))
+    assert manage.exchange(server, link_id) is None
+    assert _sent(peer) == [
+        {"have": 0, "wantFull": False},
+        {**_directory(server), "have": 0, "wantFull": False},
+    ]
+    row = _row(server, link_id)
+    assert (row.state, row.lastOkAt, row.failingSince) == ("active", NOW, None)
+    assert row.lastError == (manage.PEER_PAUSED if there == "paused" else None)
+
+
+def test_a_link_paused_here_sends_its_removals_alone_and_its_copy_key_only_once_it_has_one(
+    server, peer
+):
+    """§4.3.6: a link paused here sends no directory, and asks for removals alone; §4.3.2: the
+    copy key goes only once the copy has one, and is absent before."""
+    paused = _link(server, state="paused", gotSeq=2, copyPublicKey="Y29weQ")
+    active = _link(server, gotSeq=3)
+    peer.answer = _exchanges(_answer("active", registryOnly=True), _answer("active"))
+    manage.exchange(server, paused)
+    manage.exchange(server, active)
+    assert _sent(peer) == [
+        {"have": 2, "wantFull": False, "registryOnly": True, "copyKey": "Y29weQ"},
+        {**_directory(server), "have": 3, "wantFull": False},
+    ]
+
+
+def test_a_link_paused_here_while_its_exchange_is_out_takes_the_answers_removals_alone(
+    server, peer
+):
+    """§4.3.6: a link paused here takes no directory and no change but removals, though the
+    peer answered as to an active link (paused here while the call was out)."""
+    admin, link_id = _admin(server), _link(server)
+
+    def answer(path, data):
+        manage.set_state(server, link_id, admin, "paused")
+        return _answer("active")
+
+    peer.answer = answer
+    manage.exchange(server, link_id)
+    assert [path for _, path, _ in peer.calls] == ["/link/v1/exchange"]
+    assert _remote_users(server, link_id) == {}
+    row = _row(server, link_id)
+    assert (row.state, row.peerName, row.lastOkAt) == ("paused", None, NOW)
+
+
+def test_an_exchange_refused_for_now_or_failing_says_so_on_the_link(server, peer):
+    """S11.7.2: a peer pulling from this one is asked again next time, said on the link but
+    no failure; S12.11.1: any other refusal fails the link since its first failure, a clock
+    more than a minute off named as such (S12.11.1.1)."""
+    skew = client.LinkError("clock-skew", client.refusal("clock-skew", 401))
+    busy = client.LinkError("busy", client.refusal("busy", 409))
+    cases = [
+        (busy, None, busy.message, None),
+        (UNREACHABLE, None, UNREACHABLE.message, NOW),
+        (UNREACHABLE, EARLIER, UNREACHABLE.message, EARLIER),
+        (skew, None, f"the clocks disagree: {skew.message}", NOW),
+    ]
+    for refusal, since, said, failing in cases:
+        link_id = _link(server, failingSince=since)
+        peer.answer = _exchanges(refusal)
+        with pytest.raises(client.LinkError) as e:
+            manage.exchange(server, link_id)
+        assert e.value is refusal
+        row = _row(server, link_id)
+        assert (row.state, row.lastError, row.failingSince) == ("active", said, failing)
+
+
+def test_an_exchange_the_peer_ended_or_has_no_link_for_is_kept_as_the_call_said(server, peer):
+    """S11.6: the peer's `link-ended` ends the link here too, quietly; its `not-linked` is
+    raised, the link saying to end it or link again."""
+    ended = _link(server)
+    peer.answer = _exchanges(client.LinkError("link-ended", client.refusal("link-ended", 403)))
+    assert manage.exchange(server, ended) is None
+    row = _row(server, ended)
+    assert (row.state, row.endedAt, row.lastError, row.failingSince) == ("ended", NOW, None, None)
+
+    broken = _link(server)
+    peer.answer = _exchanges(client.LinkError("not-linked", client.refusal("not-linked", 403)))
+    with pytest.raises(client.LinkError) as e:
+        manage.exchange(server, broken)
+    assert e.value.code == "not-linked"
+    row = _row(server, broken)
+    assert (row.brokenAt, row.lastError, row.failingSince) == (
+        NOW,
+        "The other server has no link with this one: end it, or link again.",
+        NOW,
+    )
+
+
+def test_a_peers_version_is_the_one_its_last_answer_named(server, peer):
+    """S11.2: the link shows the release the peer's last answer named; an answer naming none
+    keeps the one known before."""
+    link_id = _link(server, peerVersion="0.9.0")
+    peer.answer = _exchanges(_answer(version="1.0.0"), _answer())
+    manage.exchange(server, link_id)
+    assert _row(server, link_id).peerVersion == "1.0.0"
+    manage.exchange(server, link_id)
+    assert _row(server, link_id).peerVersion == "1.0.0"
+
+
+def test_a_change_the_peer_sent_that_fails_here_shows_the_link_refusing_it(server, peer):
+    """S11.7: a change the peer sent that fails here (its signature, say) is refused: the
+    peer answered, so the link shows refusing with why, never unreachable, and the exchange
+    raises `change-failed` with the same words."""
+    link_id = _link(server)
+    peer.answer = _exchanges(_answer(change={"seq": 1, "signature": "AAAA"}))
+    with pytest.raises(client.LinkError) as e:
+        manage.exchange(server, link_id)
+    said = "change 1 fails its signature check"
+    assert (e.value.code, e.value.message) == ("change-failed", said)
+    row = _row(server, link_id)
+    assert (row.refusal, row.lastError, row.failingSince) == (said, None, None)
