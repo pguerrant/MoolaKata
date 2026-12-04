@@ -494,3 +494,124 @@ def test_joining_again_puts_the_old_link_aside_removed_by_the_admin_who_joined(
     assert sorted(_activity_since(server, before)) == sorted(
         [*ended, ("link.requested", admin, "link", link.id, True)]
     )
+
+
+# ---------- an invitation answered (S11.1.2, link-protocol.md §4.1)
+
+
+@pytest.fixture
+def invited(server, monkeypatch) -> tuple[str, str]:
+    """An invitation made now: its link's id and the one-time secret its code carries."""
+    monkeypatch.setattr(clock, "_fixed", NOW)
+    monkeypatch.setattr(certs, "own_key_read", lambda srv, use="link": OWN)
+    with server.db.tx(unscoped="test") as s:
+        settings.put(s, "publicUrl", "https://home.test", None)
+    link, code = manage.invite(server, _admin(server))
+    return link.id, manage.decode_code(code)["c"]
+
+
+CODE_USED = {"error": ("code-used", "That link code was used, expired or withdrawn.")}
+
+
+@pytest.mark.parametrize(("sent", "pinned"), [(THEIRS, THEIRS), (None, None)])
+def test_a_live_code_turns_its_invitation_into_a_request_from_the_joining_server(
+    server, invited, monkeypatch, sent, pinned
+):
+    """§4.1: the joining server's code, address and certificate key make the invitation a
+    request for this side's admin: it keeps the joiner's link key, its address, the
+    certificate key it named (none: its certificate is public), counts as a good call now, and
+    the request is in the admins' activity. The code is spent: nothing of it is kept, and it
+    answers no second join."""
+    link_id, secret = invited
+    joiner, before = _new_key(), _activity_ids(server)
+    later = NOW + dt.timedelta(hours=1)
+    monkeypatch.setattr(clock, "_fixed", later)
+    body = {"code": secret, "address": "https://joiner.test/", **({"t": sent} if sent else {})}
+    assert manage.answer_join(server, joiner, body) == {}
+    row = _row(server, link_id)
+    got = {
+        k: getattr(row, k)
+        for k in ("state", "codeHash", "peerKey", "address", "peerCert", "lastOkAt", "brokenAt")
+    }
+    assert got == {
+        "state": "requested",
+        "codeHash": None,
+        "peerKey": keys.b64(joiner),
+        "address": "https://joiner.test",
+        "peerCert": pinned,
+        "lastOkAt": later,
+        "brokenAt": None,
+    }
+    assert _activity_since(server, before) == [
+        ("link.request-received", None, "link", link_id, True)
+    ]
+    assert manage.answer_join(server, _new_key(), body) == CODE_USED
+
+
+def test_a_code_is_refused_from_the_instant_it_expires(server, invited, monkeypatch):
+    """A link code lasts 24 hours (S11.1.1), counted from its expiry's instant on: a join at
+    that instant is refused and the invitation still waits; one a moment before is taken."""
+    link_id, secret = invited
+    body = {"code": secret, "address": "https://joiner.test"}
+    monkeypatch.setattr(clock, "_fixed", NOW + dt.timedelta(hours=24))
+    assert manage.answer_join(server, _new_key(), body) == CODE_USED
+    assert (_row(server, link_id).state, _row(server, link_id).peerKey) == ("invited", None)
+    monkeypatch.setattr(clock, "_fixed", NOW + dt.timedelta(hours=24, microseconds=-1))
+    assert manage.answer_join(server, _new_key(), body) == {}
+    assert _row(server, link_id).state == "requested"
+
+
+def test_a_code_answers_only_its_own_invitation_while_it_waits(server, invited):
+    """A code that is no invitation's is refused, with an invitation waiting; so is one whose
+    link no longer waits or was removed, though its hash were still kept (nothing keeps one:
+    ending or answering an invitation forgets its code). The waiting invitation is untouched."""
+    link_id, secret = invited
+    later = NOW + dt.timedelta(hours=1)
+    ended = _link(
+        server, "ended", codeHash=hashlib.sha256(b"ended").hexdigest(), codeExpiresAt=later
+    )
+    removed = _link(
+        server,
+        "invited",
+        peerKey=None,
+        codeHash=hashlib.sha256(b"removed").hexdigest(),
+        codeExpiresAt=later,
+    )
+    with server.db.tx(unscoped="test") as s:
+        s.get(Link, removed).mark_deleted(None)
+    for code in ("no invitation's", "ended", "removed"):
+        body = {"code": code, "address": "https://joiner.test"}
+        assert manage.answer_join(server, _new_key(), body) == CODE_USED, code
+    assert [_row(server, i).state for i in (link_id, ended, removed)] == [
+        "invited",
+        "ended",
+        "invited",
+    ]
+    assert _row(server, link_id).codeHash == hashlib.sha256(secret.encode()).hexdigest()
+
+
+# ---------- a peer's directory, checked before any is kept (S11.3, link-protocol.md §4.2)
+
+
+def test_a_peers_server_name_is_held_to_60_characters(server):
+    """§4.2: a server name of up to 60 characters is kept; a longer one refuses the whole
+    directory, saying the bound, and the name kept before stays."""
+    link_id = _link(server, peerName="before")
+    with server.db.tx(unscoped="test") as s:
+        link = s.get(Link, link_id)
+        manage.apply_directory(s, link, {"household": {"serverName": "x" * 60}})
+        assert link.peerName == "x" * 60
+        with pytest.raises(manage.BadDirectory) as e:
+            manage.apply_directory(s, link, {"household": {"serverName": "y" * 61}})
+        assert str(e.value) == "its server name is longer than 60 characters"
+        assert link.peerName == "x" * 60
+
+
+def test_a_peers_user_with_an_empty_email_is_kept_with_none(server):
+    """§4.2: a field sent empty is absent: a remote user whose email is "" has no email."""
+    link_id = _link(server)
+    with server.db.tx(unscoped="test") as s:
+        link = s.get(Link, link_id)
+        manage.apply_directory(s, link, {"users": [{"id": "u1", "username": "kim", "email": ""}]})
+        u = s.scalars(select(User).where(User.linkId == link_id)).one()
+        assert (u.remoteId, u.username, u.email) == ("u1", "kim", None)
