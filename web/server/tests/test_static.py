@@ -3,7 +3,7 @@ import re
 import pytest
 
 from moolakata import paths
-from moolakata.static import YEAR, Static, page_csp
+from moolakata.static import DEMO_CSP, YEAR, Static, page_csp
 
 
 def test_root_redirects_to_ui(bare_client):
@@ -169,10 +169,25 @@ def test_an_installation_without_the_demo_says_so(tmp_path):
     static = Static("0.2.0", False, ui=tmp_path, demo=tmp_path / "MoolaKata-mock.html")
     with pytest.raises(Problem) as e:
         static.demo_page()
-    assert (e.value.status, e.value.detail) == (
+    assert (e.value.status, e.value.code, e.value.detail, e.value.errors) == (
         404,
+        "not-found",
         "The demo is not part of this installation.",
+        [],
     )
+
+
+def test_the_demo_is_html_checked_before_each_use_and_sandboxed(tmp_path):
+    """S13.7.7: the demo is a page under a policy of its own, sent as HTML whatever its file
+    is named, and checked with the server before each use, its file changing with a release.
+    A media type and a cache directive compare without case (RFC 9110 §8.3.1, RFC 9111 §5.2)."""
+    (tmp_path / "index.html").write_text("")
+    demo = tmp_path / "demo"
+    demo.write_text("<p>MOCK</p>")
+    r = Static("0.2.0", False, ui=tmp_path, demo=demo).demo_page()
+    assert r.headers["content-type"].lower() == "text/html; charset=utf-8"
+    assert r.headers["cache-control"].lower() == "no-cache"
+    assert r.headers["content-security-policy"] == DEMO_CSP
 
 
 def test_the_apps_address_without_its_slash_leads_to_the_app(bare_client):
