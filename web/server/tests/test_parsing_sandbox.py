@@ -261,3 +261,66 @@ def test_an_import_the_reader_answers_out_of_shape_fails_in_its_own_words(piped)
         with pytest.raises(ReadError) as e:
             read()
         assert str(e.value) == "the reader answered out of turn"
+
+
+# A trade history with a trailer below a blank line: trade columns to guess, and lines that
+# aren't rows (S1.3.2).
+TRADES = (
+    b"Date,Action,Symbol,Quantity,Price,Amount\n"
+    b"2026-01-02,Buy,VTI,2,100.00,-200.00\n"
+    b"\n"
+    b"Downloaded 2026-01-03\n"
+    b"Not investment advice\n"
+)
+
+
+def test_a_csv_proposal_guesses_trade_columns_only_when_asked_by_a_fresh_worker_per_user(piped):
+    """S1.3.2, S9.8.4.2: the worker proposes a CSV's mapping as the importer guesses it, a trade
+    history's columns only for an account that holds instruments, one user's files at a time;
+    what the server returns is the proposal's headers, sample, mapping and trailer."""
+    from moolakata.importers import csvfile
+
+    trades = csvfile.propose(TRADES, True)
+    plain = csvfile.propose(TRADES)
+    assert (trades["mapping"]["symbol"], plain["mapping"]["symbol"]) == ("Symbol", None)
+    assert trades["trailer"] == 2
+    for user in ("User_a", "User_a", "User_b"):
+        assert parsing.propose_csv(TRADES, True, user=user) == trades
+    assert piped["starts"] == 2
+    assert parsing.propose_csv(TRADES, user="User_b") == plain, "unasked, no trade columns"
+
+
+def test_a_csv_proposal_is_at_most_500_headers_and_8_rows_of_500_cells_or_out_of_turn(piped):
+    """S9.8.4.2: the worker's proposal is checked here field by field: at most 500 headers of
+    200 characters, 8 sample rows of 500 cells of 500 characters, and mapping values of 200;
+    one out of shape fails in the words the import's job shows. One that names no trailer has
+    none."""
+    from moolakata.importers.parsed import ReadError
+
+    good = {
+        "headers": ["h" * 200] * 500,
+        "sample": [["c" * 500] * 500] * 8,
+        "mapping": {"delimiter": ",", "dateFormat": "f" * 200},
+        "trailer": 2,
+    }
+
+    def proposed(p):
+        piped["recv"] = lambda: {"proposal": p}
+        return parsing.propose_csv(b"Date,Amount", user="User_a")
+
+    assert proposed(good) == good
+    unnamed = {k: v for k, v in good.items() if k != "trailer"}
+    assert proposed(unnamed) == {**unnamed, "trailer": 0}
+    for bad in (
+        {**good, "headers": ["h"] * 501},
+        {**good, "headers": ["h" * 201]},
+        {**good, "headers": [7]},  # not text
+        {**good, "sample": [["c"]] * 9},
+        {**good, "sample": [["c"] * 501]},
+        {**good, "sample": [["c" * 501]]},
+        {**good, "sample": [[7]]},  # not text
+        {**good, "mapping": {"dateFormat": "f" * 201}},
+    ):
+        with pytest.raises(ReadError) as e:
+            proposed(bad)
+        assert str(e.value) == "the reader answered out of turn"
