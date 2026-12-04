@@ -1,3 +1,45 @@
 # Relay progress: settling mutation survivors, lane 17
 
 Batches 55 to 70 of area core (docs/relay/batch-N.txt; the area's batches are numbered across lanes 14 to 17): `moolakata/said.py`, `moolakata/sandbox.py`, `moolakata/settings.py`, `moolakata/sharing.py`, `moolakata/static.py`, `moolakata/tags.py`, `moolakata/tasks.py`, `moolakata/timezones.py`, `moolakata/tokens.py`, `moolakata/user_zones.py`, `moolakata/valuation.py`, `moolakata/washes.py`; whole functions of about 40 survivors, a function with more a batch of its own, 526 survivors in all, from the H1.29 rest round's records (its rest worktree at 8dc18718, not yet committed), leaving out the stale core's `contract.py`. Branched from main 849031dd, where these modules' code is the same. Lanes 14 to 23 run side by side, each writing tests only for its own modules (coordinator's notes, item 15). One agent at a time; the coordinator checks each batch before the next starts. Proofs on pguerrant/MoolaKata.
+
+## Batch 55
+
+Files: `web/server/tests/test_said.py` (2 tests), `web/server/tests/test_sandbox.py` (new: no
+test file of sandbox's own existed; `test_reading.py`, where its process tests live, is
+another area's).
+
+Counts (36): killed 31, standing 0, queued 5, bug 0, still left 0.
+
+Killed: `Said.plain` 16, 18, 39 (a half rounds away from zero to the dollar; a plus before
+every amount above zero, $1 and $0.01 included, none before zero); `_libc` all 9 (the library
+the system names for "c", `libc.so.6` where it names none; a refused prctl raises EINVAL);
+`_filter` all 15 (every refused and every signal call judged on both machines, with the
+process's id equal to a refused call's number, and another architecture's plain read; the
+judge refuses a load or return carrying jump offsets); `landlock_abi` 4, 17, 20, 21 (the
+kernel's answer -1, 0, 1, 4 gives 0, 0, 1, 4; off Linux 0).
+
+Stubs at an outside boundary: `ctypes.CDLL` and `ctypes.util.find_library` (the C library
+loader) in the `_libc` and `landlock_abi` tests; `sandbox.sys` (the platform) in the off-Linux
+test.
+
+Queued:
+- `moolakata.said.xǁSaidǁplain__mutmut_5`: equivalent: `m[0]` is `{{` or `}}`, whose two characters are the same.
+- `moolakata.said.xǁSaidǁplain__mutmut_11`: equivalent: differs only for the tool's placeholder "XXXX" as a format, which holds neither "0" nor "+" (notes 13b).
+- `moolakata.said.xǁSaidǁplain__mutmut_20`: equivalent: `Decimal(2)` has the same exponent as `Decimal(1)`, so `quantize` gives the same value.
+- `moolakata.sandbox.x_landlock_abi__mutmut_7`: equivalent: `None` passed as a C vararg is a null pointer, the same zero word as `c_size_t(0)` to the kernel.
+- `moolakata.sandbox.x_landlock_abi__mutmut_19`: equivalent: `v >= 0` returns `int(0)` for 0, the same 0 as the else branch.
+
+Proof: `pguerrant/MoolaKata:47342399050`, killed 31, survived 5 (the five queued above); every
+killed one as counted. Its said.py job (6 changes) ran about an hour: said is reached by many
+tests.
+
+Doubts:
+- The ten `_filter` changes that put jump offsets on a load or a return (34, 35, 46, 47, 57,
+  58, 78, 79, 144, 145) are killed by the test's judge refusing such an instruction as
+  malformed. The kernel's checker ignores those fields, so no call is judged differently; if
+  you'd rather count them `equivalent:`, drop the judge's `(jt, jf) == (0, 0)` assertion.
+- `test_sandbox.py`'s `judged` repeats `test_reading.py`'s `_judged` (stricter); left apart so
+  this lane doesn't touch another area's file. One could replace the other later.
+- `_prctl`'s errno (pinned: EINVAL for a refused option) is dropped by every caller, which
+  catch OSError and return False; no removal proposed, as it is the error's reason.
+- The file is `test_sandbox.py` (the brief's `test_<module>.py`), sandbox having none.
