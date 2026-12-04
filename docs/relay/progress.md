@@ -43,3 +43,10 @@ Doubts:
 - `_prctl`'s errno (pinned: EINVAL for a refused option) is dropped by every caller, which
   catch OSError and return False; no removal proposed, as it is the error's reason.
 - The file is `test_sandbox.py` (the brief's `test_<module>.py`), sandbox having none.
+
+Ruling (coordinator): the ten `_filter` changes that set jump offsets on a load or a return
+(34, 35, 46, 47, 57, 58, 78, 79, 144, 145) are `equivalent:`, the kernel ignoring those fields,
+so no output can differ. The judge's `(jt, jf) == (0, 0)` assertion is dropped from
+`test_sandbox.py`. Counts (36) as ruled: killed 21, standing 0, queued 15, bug 0, still left 0.
+Queued besides the five above:
+- `moolakata.sandbox.x__filter__mutmut_34`, `_35`, `_46`, `_47`, `_57`, `_58`, `_78`, `_79`, `_144`, `_145`: equivalent: a jump offset on a load or a return instruction, which the kernel ignores.

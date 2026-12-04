@@ -18,8 +18,8 @@ LD, JEQ, JGE, RET = 0x20, 0x15, 0x35, 0x06
 
 
 def judged(program: bytes, arch: int, nr: int, arg0: int = 0) -> int:
-    """What a classic BPF seccomp `program` returns for one call. Only a jump carries jump
-    offsets: a load or a return with one is a malformed instruction, refused here."""
+    """What a classic BPF seccomp `program` returns for one call. A load or a return ignores
+    its jump offsets, as the kernel does."""
     data = struct.pack("<iIQQ", nr, arch, 0, arg0)
     code = [struct.unpack("HBBI", program[i : i + 8]) for i in range(0, len(program), 8)]
     pc, acc = 0, 0
@@ -30,7 +30,6 @@ def judged(program: bytes, arch: int, nr: int, arg0: int = 0) -> int:
             hit = acc == k if op == JEQ else acc >= k
             pc += jt if hit else jf
         else:
-            assert (jt, jf) == (0, 0), f"instruction {pc} ({op:#x}) carries a jump"
             if op == LD:  # a word of the call's data
                 acc = struct.unpack_from("<I", data, k)[0]
             elif op == RET:
