@@ -507,3 +507,74 @@ def test_a_decoded_answer_names_no_coding_and_no_length_of_its_coded_bytes(serve
     r = client.get("https://peer.lan/x")
     assert r.content == raw
     assert ("content-encoding" in r.headers, "content-length" in r.headers) == (False, False)
+
+
+@pytest.fixture
+def asked(monkeypatch):
+    """Every request a client sends, as it reaches the network, answered by `box["answer"]`
+    (an empty 200 unless the test sets one), from a host the guard allows."""
+    box: dict = {"requests": []}
+
+    def network(guard, pins):
+        def handler(request):
+            box["requests"].append(request)
+            return box.get("answer") or httpx.Response(200, content=b"{}")
+
+        return httpx.MockTransport(handler)
+
+    monkeypatch.setattr(net, "network", network)
+    guard = net.Guard(resolver=lambda host, port: ["192.0.2.10"])
+    guard.allow(["peer.lan"])
+    return box, guard
+
+
+def test_a_call_names_itself_and_asks_only_for_the_codings_decoded_whatever_httpx_would(
+    asked, monkeypatch
+):
+    """An answer in a coding `net` doesn't decode is refused, so only gzip and deflate are asked
+    for, though httpx asks for brotli and zstd too where their libraries are installed."""
+    box, guard = asked
+    monkeypatch.setattr("httpx._client.ACCEPT_ENCODING", "gzip, deflate, br, zstd")
+    net.Client(guard).get("https://peer.lan/")
+    (request,) = box["requests"]
+    assert (request.headers["user-agent"], request.headers["accept-encoding"]) == (
+        "MoolaKata",
+        "gzip, deflate",
+    )
+
+
+def test_every_call_has_a_time_limit_on_each_of_its_steps(asked):
+    """S13.5: outbound calls have timeouts: connecting, reading, writing and waiting for a
+    connection each end, so no call waits on a server forever."""
+    box, guard = asked
+    net.Client(guard).get("https://peer.lan/")
+    (request,) = box["requests"]
+    limits = request.extensions["timeout"]
+    assert sorted(limits) == ["connect", "pool", "read", "write"]
+    assert all(isinstance(v, int | float) and v > 0 for v in limits.values()), limits
+
+
+def test_a_redirect_is_handed_back_to_the_caller_never_followed(asked):
+    box, guard = asked
+    box["answer"] = httpx.Response(302, headers={"Location": "https://peer.lan/elsewhere"})
+    r = net.Client(guard).get("https://peer.lan/x")
+    assert (r.status_code, [str(q.url) for q in box["requests"]]) == (
+        302,
+        ["https://peer.lan/x"],
+    )
+
+
+def test_the_httpx_settings_a_caller_gives_are_kept(asked):
+    box, guard = asked
+    net.Client(guard, base_url="https://peer.lan/api/").get("quote")
+    assert [str(q.url) for q in box["requests"]] == ["https://peer.lan/api/quote"]
+
+
+def test_a_whole_read_sends_the_headers_its_caller_gives(asked):
+    """A price source's key goes in a header of its own call (Tiingo's), read whole."""
+    box, guard = asked
+    _, body = net.Client(guard).get_bytes(
+        "https://peer.lan/x", headers={"Authorization": "Token k"}
+    )
+    (request,) = box["requests"]
+    assert (request.headers["authorization"], body) == ("Token k", b"{}")
