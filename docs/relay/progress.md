@@ -92,3 +92,29 @@ Doubts:
 - Tried each change first on a scratch copy of `src/moolakata` (notes item 1; copy deleted after): exactly the 2 queued survived.
 - `x_answer_join__mutmut_56` (`codeHash = ""`) is killed by pinning a spent code's hash as None. `""` matches no code's hash either, so a reused code is refused both ways; the test states "a spent code is forgotten, nothing of it kept", which may be read as pinning a representation (as `connector/manage.py` does, it also sets None).
 - `x__text__mutmut_5` is killed by a peer's user sent with `email: ""` kept with no email (None). §4.2 says each field is "absent or null or within its bound"; `_text`'s docstring reads an empty one as absent, and the test pins that reading. If the owner would rather an empty email be refused or kept as `""`, the test changes with it.
+
+## Batch 22
+
+Files: `web/server/tests/test_link_manage.py`. Added for `apply_directory`: a `_remote_users` helper (each remote user's own fields and its person's) and `_apply`, then `test_a_peers_new_users_are_kept_as_remote_users_each_with_a_person_of_its_own`, `test_a_peers_user_is_updated_in_place_its_own_person_with_it` and `test_a_peers_user_joined_to_a_person_here_leaves_that_person_as_it_is`. The first covers a user listed twice before two others, and one named by username or by neither (`"?"`, its username its id), and pins `alertEmails` `"none"`. The third uses a real `people.join`. Added for `end_users`: `test_ending_a_link_removes_its_users_now_and_one_gone_before_stays_gone_since_then`, run through `set_state`. Added for `_with_key` and `_link_again`: `test_joining_a_server_whose_old_link_was_put_aside_leaves_that_one_as_it_was`, where the removed row keeps `deletedAt` and `deletedById` (notes 13a), and `test_linking_again_names_only_a_link_ended_now_for_its_copy_to_be_forgotten`, a direct test of the helper (notes 2). Batch 20's `test_joining_again_puts_the_old_link_aside_removed_by_the_admin_who_joined` now also pins the old link's `codeHash` as None. Stubs: the same as batches 19 and 20 (`client.call`, `client.hello` and `certs.own_key_read`, with the clock fixed). Links, users, people and activity are real rows, and `remove_link_shares` and `receive.forget` run for real.
+
+Counts (37): killed 30, standing 0, queued 7, bug 0, still left 0.
+
+Queued:
+
+- `moolakata.links.manage.x_apply_directory__mutmut_21` (line 419, `now = None`), `moolakata.links.manage.x_apply_directory__mutmut_120`, `moolakata.links.manage.x_apply_directory__mutmut_122` (line 455, `mark_deleted(None, None)` and `mark_deleted(None, )`): equivalent: `mark_deleted` reads `clock.now()` when it is given no time, which is the same clock. The removal times differ only by the microseconds the loop takes on a running clock, and not at all on a fixed one.
+- `moolakata.links.manage.x_end_users__mutmut_5` (line 480, `now = None`), `moolakata.links.manage.x_end_users__mutmut_14`, `moolakata.links.manage.x_end_users__mutmut_16` (line 482): equivalent: the same reason as `apply_directory`'s three above.
+- `moolakata.links.manage.x_refused__mutmut_9` (line 472, `why[:500]` changed to `why[:501]`): mark: no requirement names the cap on a refusal's stored length (S11.7 and link-protocol.md say only that the link shows why), so it is a tuning value (notes 14).
+
+Also queued, though killed (notes item 3):
+
+- `moolakata.links.manage.x__link_again__mutmut_16` (line 509, `old.codeHash = ""`): remove: only an invitation holds a code. `answer_join` forgets it, a joiner's link never has one, and `link-again` never reaches an invitation (no peer key), so the line sets a hash that is already None. It is killed by pinning the put-aside link's `codeHash` as None, as batch 21 did for `answer_join`.
+- `moolakata.links.manage.x__link_again__mutmut_32` (line 513, the id returned also for a link already ended): remove: the caller's `receive.forget` of a link already ended finds nothing to delete, because its end already forgot it (`set_state`, `ended_by_peer` and `answer_end` all call `forget`). Through `join` and `answer_join` no output differs, and the helper could return the id whenever it puts a link aside. It is killed by the direct test of the helper's return.
+
+Proof: `pguerrant/MoolaKata:47390882175`, killed 30, survived 7 (exactly the 7 queued), in about 38 minutes.
+
+Doubts:
+
+- I tried each change first on a scratch copy of `src/moolakata` (notes item 1) and deleted the copy afterwards. Exactly the 7 queued changes survived.
+- The proof counts `_link_again`'s mutants 10, 13, 23 and 27 to 30 as killed. Batch 20's join test was already killing them, since the round's records predate it; this batch adds no test for them.
+- Mutant 44 is killed by pinning `"?"` as the display name, and the person's name, of a remote user sent with neither a display name nor a username. The fallback is the code's own: §4.2 says nothing about a nameless user. If the owner wants such a user refused, or named some other way, the test changes with that decision.
+- `_with_key`'s `Link.deleted == false()` (mutant 5) matters: without it, a join to a server whose old link was put aside re-removes that old row, under the new admin and at the new time. The test pins the old row's who and when as they were.
