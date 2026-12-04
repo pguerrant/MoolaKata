@@ -27,3 +27,26 @@ Doubts:
 - Notes 16a: the directory orders by display name alone, so two users of one name (told apart by birth year, S10.10.3) tie. I wrote the `xfail(strict=True)` test for it, but it passed: SQLite's sorter (`USE TEMP B-TREE FOR ORDER BY`) gives tied rows the same order with `reverse_unordered_selects` off and on, so no test shows the tie resting on row order, and I dropped it. The sort still names no key ending on an id (#778).
 - `x_step__mutmut_42` (`marked = None`) changes nothing a caller does (`apply` reads the mark only for truth); it is killed by pinning `Step.broken` as the bool it is declared, which may be read as pinning a type rather than a rule.
 - `test_link_keys.py` and `test_link_manage.py` are new for this lane's modules (`test_keys.py` is the master keys'; `test_link_parts.py` and `test_links.py` are shared across the links lanes), so later batches of this lane can add to them.
+
+## Batch 19
+
+Files: `web/server/tests/test_link_manage.py` (added: `test_a_certificate_key_presented_unannounced_waits_for_an_admin_and_the_link_says_so` (the offered key, the link's error and since when it failed, kept from an earlier failure; accepting pins it, clears the failure, and records `link.certificate-accepted` for admins naming the admin), `test_a_peer_with_no_link_with_this_one_marks_the_link_broken_and_says_what_to_do` (the broken mark, the link's words, since when; an ended link takes no mark but says so, and the caller gets the peer's `not-linked`), `test_an_answer_over_the_pinned_certificate_keeps_it_and_one_over_the_announced_pins_it`, `test_an_announcement_of_no_new_certificate_key_changes_nothing`, `test_a_new_certificate_is_told_to_each_active_or_paused_link_not_yet_told_it` (every state, a link told an older key, one told this key, a removed link), `test_a_link_that_cant_be_told_now_keeps_none_of_the_others_from_being_told`, `test_an_invitation_is_a_link_waiting_for_the_other_server_and_a_code_shown_once` (the code's fields, the link row, `createdById` and the link key's `setById`, notes 13a, and the `link.invited` activity)). Stubs: the peer's side of a call at `client.call` (the network's edge; it answers, refuses, or names the pinned certificate key an answer came over) and `certs.own_key_read` (reads this server's certificate over the network), with the clock fixed; links, users, secrets and activity are real rows.
+
+Counts (40): killed 31, standing 0, queued 9, bug 0, still left 0.
+
+Queued:
+
+- `moolakata.links.manage.x_encode_code__mutmut_14`, `moolakata.links.manage.x_encode_code__mutmut_16` (line 75, `separators` dropped): mark: the JSON's spacing inside a link code is a choice no requirement names (link-protocol.md §4.1 names its fields only); the code decodes to the same object either way, only longer to copy.
+- `moolakata.links.manage.x_call__mutmut_29` (line 119, `and e.offered` → `or`): shape: `offered` is set only by `client._unreachable`, always with `certificate-changed`, from the key the peer's TLS presented; it is empty only when the peer presented no certificate at all, which a TLS server under the default contexts can't. (Were it to happen, the original records nothing on the link, and `exchange` re-raises `certificate-changed` unrecorded, trusting `call` to have recorded it.)
+- `moolakata.links.manage.x_call__mutmut_50`, `moolakata.links.manage.x_call__mutmut_51` (line 125, the `/link/v1/end` path's text): remove: only `set_state` calls `/link/v1/end`, after the link has ended here; `link-ended` on an ended link is no new end (`lifecycle`: ended → ended, `ended` false), so `ended_by_peer` returns at once and the guard restates it.
+- `moolakata.links.manage.x_announce_certificate__mutmut_15` (line 190, `Link.deleted == false()` dropped): remove: `call`'s `_get` refuses a removed link as `not-found`, a LinkError passed over like an unreachable peer, so no removed link is called or counted either way; and a removed link is always ended (only `link-again` removes one), which the state filter leaves out. The test keeps a removed link untold.
+- `moolakata.links.manage.x_invite__mutmut_9` (line 229, `unscoped=None`): equivalent: unread text: the reason only names why the session reads as the server; a session naming neither user nor reason is unscoped all the same (`db._scope`).
+- `moolakata.links.manage.x_invite__mutmut_37`, `moolakata.links.manage.x_invite__mutmut_38` (line 239, `token_urlsafe(24)` → default (32) or 25): mark: the one-time secret's size is a choice no requirement names (S11.1.1 and §4.1 say "a one-time secret"); any of these sizes is as good a secret (notes 14).
+
+Proof: `pguerrant/MoolaKata:47357547735`, killed 31, survived 9 (exactly the 9 queued), in about 60 minutes.
+
+Doubts:
+
+- Tried each change first on a scratch copy of `src/moolakata` (notes item 1; copy deleted after): exactly the 9 queued survived.
+- `x_call__mutmut_29`'s shape hides a possible gap: a `certificate-changed` with no key offered would leave the link showing nothing (see its line). Queued as a shape, not a bug, since nothing makes it.
+- The stub at `client.call` stands for the peer; `test_links.py`'s two-server `Wire` could serve instead, but it is shared across the links lanes and slower, and these rules are `manage`'s alone.
