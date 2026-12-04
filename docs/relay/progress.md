@@ -50,3 +50,21 @@ Doubts:
 - Tried each change first on a scratch copy of `src/moolakata` (notes item 1; copy deleted after): exactly the 9 queued survived.
 - `x_call__mutmut_29`'s shape hides a possible gap: a `certificate-changed` with no key offered would leave the link showing nothing (see its line). Queued as a shape, not a bug, since nothing makes it.
 - The stub at `client.call` stands for the peer; `test_links.py`'s two-server `Wire` could serve instead, but it is shared across the links lanes and slower, and these rules are `manage`'s alone.
+
+## Batch 20
+
+Files: `web/server/tests/test_link_manage.py` (added: `test_joining_checks_the_inviters_key_then_asks_it_to_link_and_waits_for_its_admin` (the hello's and the join's pinned certificate key from the code's `t`, the join's body with this server's own key, every field of the new link, `createdById` (notes 13a), `lastOkAt`, and the `link.requested` activity naming the admin), `test_joining_a_server_whose_certificate_is_public_pins_no_key` (a code with no `t`, and with a `t` that isn't a fingerprint; this server's own certificate public: no `t` sent), `test_a_server_without_the_key_the_code_names_is_sent_nothing` (another key, and a hello with no key: the refusal's code and words, nothing sent, no link), `test_joining_a_server_already_linked_is_refused_before_anything_is_sent`, `test_joining_again_puts_the_old_link_aside_removed_by_the_admin_who_joined` (ended, and broken active: `deletedById`, notes 13a, and `link.ended` for the broken one)). The file's `Peer` stand-in now also keeps the pins each call was given, and `_link` takes a `peerKey`. Stubs: the inviter's unsigned hello at `client.hello` (the network's edge), with `client.call` and `certs.own_key_read` as in batch 19 and the clock fixed; links, users, settings and activity are real rows, and `receive.forget` runs for real.
+
+Counts (43): killed 42, standing 0, queued 1, bug 0, still left 0.
+
+Queued:
+
+- `moolakata.links.manage.x_join__mutmut_29` (line 263, `hi.get("key", "XXXX")`): equivalent: a hello with no key is refused as `fingerprint-mismatch` either way (the empty key's fingerprint and `XXXX`'s are neither a code's); it differs only for a code naming the fingerprint of the bytes `XXXX` decodes to, data made from the tool's placeholder (notes 13b).
+
+Proof: `pguerrant/MoolaKata:47369333804`, killed 42, survived 1 (exactly the 1 queued), in about 55 minutes.
+
+Doubts:
+
+- Tried each change first on a scratch copy of `src/moolakata` (notes item 1; copy deleted after): exactly the 1 queued survived.
+- `x_join__mutmut_24` and `_26` (the hello's key defaulting to None) are killed by a hello with no key, which today's code refuses as a fingerprint mismatch and the change as a TypeError; the test pins the refusal, a rule a user sees (S11.1.2's "nothing was sent").
+- PR #802 was still open at the batch's start (notes 17), so no merge of main was made.
