@@ -119,3 +119,35 @@ def test_a_task_registered_with_its_last_run_shows_it_and_is_due_from_it():
         }
     finally:
         tasks.stop()
+
+
+def test_a_tick_starts_a_scheduled_task_at_its_due_instant_from_its_last_run():
+    """S13.4: a tick starts a task once its schedule's next run has come, at that instant on:
+    counted from its last run, or from the start for one never run; a task with no schedule
+    runs only when asked."""
+    started = dt.datetime(2026, 9, 2, 12, tzinfo=dt.UTC)
+    now = [started]
+    ran: list[str] = []
+    ended = threading.Semaphore(0)
+    tasks = Tasks(record=lambda name, run: ended.release(), now=lambda: now[0])
+
+    def body(ctx):
+        ran.append(ctx.name)
+
+    tasks.register("prices", body, Every(3600, first_after=30))
+    hour_ago = TaskRun(started=started - dt.timedelta(hours=1))
+    tasks.register("prune", body, Every(3600, first_after=30), last=hour_ago)
+    tasks.register("backups", body, None)
+    try:
+        tasks.tick()  # prune is due now, an hour after its last run
+        assert ended.acquire(timeout=30)
+        assert ran == ["prune"]
+        now[0] = started + dt.timedelta(seconds=29)
+        tasks.tick()
+        assert ran == ["prune"]
+        now[0] = started + dt.timedelta(seconds=30)  # prices' first run, 30 s after start
+        tasks.tick()
+        assert ended.acquire(timeout=30)
+        assert ran == ["prune", "prices"]
+    finally:
+        tasks.stop()
