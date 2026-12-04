@@ -66,5 +66,5 @@ Proof: `pguerrant/MoolaKata:47369333804`, killed 42, survived 1 (exactly the 1 q
 Doubts:
 
 - Tried each change first on a scratch copy of `src/moolakata` (notes item 1; copy deleted after): exactly the 1 queued survived.
-- `x_join__mutmut_24` and `_26` (the hello's key defaulting to None) are killed by a hello with no key, which today's code refuses as a fingerprint mismatch and the change as a TypeError; the test pins the refusal, a rule a user sees (S11.1.2's "nothing was sent").
+- `x_join__mutmut_24` and `_26` (the hello's key defaulting to None) are killed by a hello with no key, which today's code refuses as a fingerprint mismatch and the change as a TypeError; the test pins the refusal and its words, which the admin who joined sees (S11.1.2: B checks A's key against the fingerprint before it sends the code).
 - PR #802 was still open at the batch's start (notes 17), so no merge of main was made.
