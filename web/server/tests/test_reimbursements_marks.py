@@ -167,3 +167,17 @@ def test_a_deposit_is_offered_while_money_in_within_90_days_after_and_not_all_pa
 def saved_txn(r) -> dict:
     assert r.status_code == 200, r.text
     return r.json()
+
+
+def test_a_transaction_marked_whole_and_in_a_part_lists_the_whole_first(server, frozen):
+    """S2.9: a transaction marked as a whole and in one of its parts too is listed whole first,
+    then the part, both under its own day."""
+    make_user(server, "jane")
+    c = sign_in(server, "jane")
+    a = new_account(c)["id"]
+    parts = [{"amount": "-30.00", "reimbursable": "30.00"}, {"amount": "-20.00"}]
+    t = split_txn(c, a, "2026-10-04", "-50.00", parts, reimbursable="50.00")
+    with server.db.read(unscoped="test") as s:
+        got = [(m.spendingId, m.splitId) for m in reimbursements.marked(s, [a])]
+    part = next(x["id"] for x in t["splits"] if x["reimbursable"])
+    assert got == [(t["id"], None), (t["id"], part)]
