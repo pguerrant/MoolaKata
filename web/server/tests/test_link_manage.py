@@ -6,6 +6,7 @@ network's edge: what it answers, refuses, and the pinned certificate key it answ
 
 import datetime as dt
 import hashlib
+import threading
 
 import pytest
 from conftest import make_user
@@ -759,3 +760,109 @@ def test_ending_a_link_removes_its_users_now_and_one_gone_before_stays_gone_sinc
     manage.set_state(server, link_id, _admin(server), "ended")
     got = _remote_users(server, link_id)
     assert {k: u["deletedAt"] for k, u in got.items()} == {"u1": NOW, "u2": EARLIER}
+
+
+# ---------- approving, pausing, resuming and ending (S11.1, S11.6, S11.7.2)
+
+UNREACHABLE = client.LinkError("unreachable", "peer.test didn't answer.")
+
+
+def test_approving_a_request_names_the_admin_and_tells_the_other_server_when_it_can(server, peer):
+    """S11.1.2: an approved request is active, naming the admin who approved it and when, in
+    the admins' activity; it tells the other server at once, and one that can't be reached
+    learns at its next exchange, the approval kept all the same."""
+    admin = _admin(server)
+    told, unreached = _link(server, state="requested"), _link(server, state="requested")
+    for link_id in (told, unreached):
+        peer.answer = (
+            (lambda path, data: {"state": "active"}) if link_id == told else _refusing(UNREACHABLE)
+        )
+        peer.calls.clear()
+        before = _activity_ids(server)
+        assert manage.approve(server, link_id, admin).state == "active"
+        row = _row(server, link_id)
+        assert (row.state, row.approvedById, row.approvedAt) == ("active", admin, NOW)
+        assert _activity_since(server, before) == [("link.approved", admin, "link", link_id, True)]
+        assert [path for _, path, _ in peer.calls][:1] == ["/link/v1/exchange"]
+    assert (_row(server, unreached).lastError, _row(server, unreached).failingSince) == (
+        UNREACHABLE.message,
+        NOW,
+    )
+
+
+def test_a_link_paused_resumed_and_ended_says_so_naming_the_admin(server, peer):
+    """S11.7.2, S11.6: a pause holds until when it ends, which a link not paused never keeps;
+    each step is in the admins' activity naming the admin."""
+    admin, link_id = _admin(server), _link(server)
+    until = NOW + dt.timedelta(days=1)
+    steps = [("paused", until, until), ("active", until, None), ("ended", until, None)]
+    for state, asked, kept in steps:
+        before = _activity_ids(server)
+        assert manage.set_state(server, link_id, admin, state, asked).state == state
+        assert _row(server, link_id).pausedUntil == kept
+        kind = {"paused": "link.paused", "active": "link.resumed", "ended": "link.ended"}[state]
+        assert _activity_since(server, before) == [(kind, admin, "link", link_id, True)]
+
+
+def test_an_invitation_withdrawn_forgets_its_code(server, invited):
+    """S11.1.1: a withdrawn invitation's code works no more; nothing of it is kept."""
+    link_id, _secret = invited
+    manage.set_state(server, link_id, _admin(server), "ended")
+    assert (_row(server, link_id).state, _row(server, link_id).codeHash) == ("ended", None)
+
+
+def test_a_link_ended_here_forgets_its_copy_and_its_copy_key(server, peer):
+    """S11.4, S11.6: what was copied from the other server goes with the link, and the key it
+    sealed its copy for this one with."""
+    admin = _admin(server)
+    link_id = _link(server, copyPublicKey="Y29weQ", copyKeyAt=EARLIER, copyKeyById=admin)
+    manage.set_state(server, link_id, admin, "ended")
+    row = _row(server, link_id)
+    assert (row.copyPublicKey, row.copyKeyAt, row.copyKeyById) == (None, None, None)
+
+
+def test_ending_a_link_tells_the_other_server_once_it_knows_of_the_link(server, peer):
+    """S11.6: a request rejected, and a link waiting for the other server's admin, active or
+    paused, ended here, is ended there by a signed call; one that can't be reached learns at
+    its next call, the end kept here. An invitation, which no server has answered, tells no
+    one."""
+    admin = _admin(server)
+    for state in ("requested", "pending", "active", "paused"):
+        for answer in (lambda path, data: {"ok": True}, _refusing(UNREACHABLE)):
+            peer.answer, link_id = answer, _link(server, state=state)
+            peer.calls.clear()
+            assert manage.set_state(server, link_id, admin, "ended").state == "ended"
+            assert peer.calls == [("https://peer.test", "/link/v1/end", None)], state
+    peer.calls.clear()
+    manage.set_state(server, _link(server, state="invited", peerKey=None), admin, "ended")
+    assert peer.calls == []
+
+
+def test_a_links_pulls_go_one_at_a_time_and_its_answers_never_wait_on_them():
+    """S11.4: while this server pulls a link, its answer to that link's peer is refused
+    `busy` at once; another link's goes ahead, and once the pull is done that link's too."""
+    pulls = manage.Pulls()
+    pulling, done = threading.Event(), threading.Event()
+
+    def pull():
+        with pulls.pulling("lnk_a"):
+            pulling.set()
+            done.wait(30)
+
+    t = threading.Thread(target=pull)
+    t.start()
+    try:
+        assert pulling.wait(30)
+        with pytest.raises(client.LinkError) as e, pulls.answering("lnk_a"):
+            pass
+        assert (e.value.code, e.value.message) == (
+            "busy",
+            "This server is pulling from yours: ask at the next exchange.",
+        )
+        with pulls.answering("lnk_b"):
+            pass
+    finally:
+        done.set()
+        t.join(30)
+    with pulls.answering("lnk_a"):
+        pass
