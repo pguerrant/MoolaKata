@@ -157,3 +157,23 @@ Doubts:
 1. `_bytes` bounds the answer's text before decoding, with 8 characters' slack, so a thumbnail up to 4 bytes past 2 MiB (and a photo a few bytes past 64 MiB) is taken. Not counted a bug (the bound guards memory, and a few bytes don't matter); the test pins 2 MiB read and 2 MiB + 5 bytes refused, leaving the slack itself unpinned. The owner may prefer a bound on the decoded bytes, which would also make _bytes 4, 6, 10 matter.
 
 Ruling (coordinator, after the proof): `parsing.x_thumbnail__mutmut_12` and `_13` repeat a check `Worker.call` makes, a second guard (notes 22), so they are kept and killed directly, not queued `remove:`. Test: `test_a_worker_answer_carrying_an_error_is_no_thumbnail_whatever_else_it_carries` in `web/server/tests/test_parsing_sandbox.py`, with `Worker.call` itself the stand-in (a taken-over worker's answer carrying an error and an image); tried on a scratch copy of parsing.py, both caught. Both names are added to `batch-42.names`, so batch 42's proof covers them. Counts now (37): killed 28, standing 0, queued 9, bug 0, still left 0.
+
+## Batch 42
+
+Files: `web/server/tests/test_parsing_sandbox.py`.
+
+Counts (26): killed 24, standing 0, queued 2, bug 0, still left 0.
+
+Killed: as_jpeg 2, 8, 9 (a photo is drawn by the worker's own `jpeg` job), 3 (the file is what is sent), 4, 7 (S9.8.4.2: another user's photo is drawn by a fresh worker), 28, 29, 30, 31, 32 (a photo is a JPEG of at most 64 MiB: 64 MiB read whole, 64 MiB and 6 bytes, the smallest whose text is past the bound, refused), 33, 34, 35, 38 (any other answer, not strict base64, not a JPEG or none drawn, is refused as "the photo can't be shown", the words the receipt's page shows after "The photo can't be shown: "); text_layer 26, 31 (a line of 2,000 characters is read, 2,001 refused; lines past the 20,000th left unread); _parsed 11, 12, 13 (an import answered out of shape fails as "the reader answered out of turn", the words its job shows); read_ofx 4, 7, read_csv 5, 9 (S9.8.4.2: another user's import is read by a fresh worker). Stand-in: the worker process, through the file's `piped` fixture (its own `handle` answers the photo and import jobs; the test sets the answer where it checks one). Each change was tried first on a scratch copy of parsing.py (notes 1), giving the same split.
+
+Queued:
+- `moolakata.parsing.x_as_jpeg__mutmut_27`: equivalent: `b"\xFF\xD8\xFF"` and `b"\xff\xd8\xff"` are the same bytes; only the literal's spelling differs.
+- `moolakata.parsing.x_text_layer__mutmut_29`: equivalent: unread text: the one caller (`connector/files.py`'s `_keep`) catches the ReadError and keeps the PDF by its name alone, never showing the words.
+
+Also proved here (batch 41's ruling, counted under batch 41): `moolakata.parsing.x_thumbnail__mutmut_12`, `_13`.
+
+Proof: `pguerrant/MoolaKata:47418099595` (success): killed 26, survived 2. Every change counted killed shows killed (batch 42's 24 and batch 41's thumbnail 12, 13); the 2 survived are the queued ones.
+
+Doubts:
+1. The 64 MiB photo bound, like batch 41's 2 MiB thumbnail and the text layer's 2,000 characters and 20,000 lines, is no requirement's number: S9.8.4.2 says only that the server checks the worker's answer field by field. Pinned as a rule (the answer's shape, as batch 41 did), not as a tuning value (notes 14). If the coordinator reads them as tuning, as_jpeg 30, 31, 32 and text_layer 26, 31 become `mark:` (as_jpeg 28, 29, a 64-byte bound, stay killed by any ordinary photo).
+2. The 64 MiB test builds an 89 MB base64 text twice (about 0.4 s and a few hundred MB for a moment); under the brief's second, but the heaviest test in the file.
