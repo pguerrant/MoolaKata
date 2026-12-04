@@ -440,3 +440,70 @@ def test_an_answer_is_never_inflated_past_the_ceiling_and_a_byte():
     # seen not to be zlib's wrapping.
     raw = net._Decoded(iter([_bomb(-15, 32 << 20)]), "deflate", most, "peer.lan")
     assert _peak_reading(raw) < 3.5 * most
+
+
+class _Pulled(httpx.SyncByteStream):
+    """An answer's body as the network gives it, counting the pieces taken from it."""
+
+    def __init__(self, pieces: list[bytes]) -> None:
+        self.pieces, self.taken, self.closed = pieces, 0, False
+
+    def __iter__(self):
+        for piece in self.pieces:
+            self.taken += 1
+            yield piece
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_an_answer_announcing_more_than_the_ceiling_is_refused_before_a_byte_is_read(served):
+    """S13.5: an answer in no coding that announces more than the ceiling is refused as it
+    arrives, none of its body taken from the network and its connection let go."""
+    box, client = served
+    body = _Pulled([b"x" * 1000] * (CEILING // 1000) + [b"x"])
+    box["answer"] = httpx.Response(200, headers={"Content-Length": str(CEILING + 1)}, stream=body)
+    with pytest.raises(net.ResponseTooLarge):
+        client.get("https://peer.lan/x")
+    assert (body.taken, body.closed) == (0, True)
+
+
+@pytest.mark.parametrize("coding", ["none", "gzip"])
+def test_an_answer_announcing_its_length_is_read_whole_when_it_decodes_to_the_ceiling(
+    served, coding
+):
+    """S13.5: the ceiling counts the bytes an answer decodes to, so one announcing exactly the
+    ceiling is read whole, and so is a gzip answer whose coded bytes announce more than the
+    ceiling but decode to exactly it."""
+    box, client = served
+    raw = bytes(range(256)) * (CEILING // 256) + bytes(CEILING % 256)
+    # Stored, not compressed: gzip's header and blocks make it longer than what it carries.
+    body = raw if coding == "none" else gzip.compress(raw, compresslevel=0)
+    assert len(body) == CEILING if coding == "none" else len(body) > CEILING
+    headers = {"Content-Length": str(len(body))}
+    if coding != "none":
+        headers["Content-Encoding"] = coding
+    box["answer"] = streamed(body, headers)
+    assert client.get("https://peer.lan/x").content == raw
+
+
+@pytest.mark.parametrize("named", ["", "  "])
+def test_an_answer_naming_no_coding_is_read_as_sent(served, named):
+    """An empty Content-Encoding names no coding, so the answer is read as it came, never
+    refused as a coding MoolaKata doesn't read."""
+    box, client = served
+    raw = payload("under")
+    box["answer"] = streamed(raw, {"Content-Encoding": named})
+    assert client.get("https://peer.lan/x").content == raw
+
+
+def test_a_decoded_answer_names_no_coding_and_no_length_of_its_coded_bytes(served):
+    """Decoded here (S13.5), an answer's headers describe it as it now is: no coding, and no
+    length counting the coded bytes that came over the network."""
+    box, client = served
+    raw = payload("under")
+    body = gzip.compress(raw)
+    box["answer"] = streamed(body, {"Content-Encoding": "gzip", "Content-Length": str(len(body))})
+    r = client.get("https://peer.lan/x")
+    assert r.content == raw
+    assert ("content-encoding" in r.headers, "content-length" in r.headers) == (False, False)
