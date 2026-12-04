@@ -270,3 +270,60 @@ def test_a_timing_takes_both_ends_and_its_steps_and_names_what_it_missed_as_dura
 def test_a_timing_with_no_step_takes_any_whole_minute():
     check = settings._minutes(1, settings.DAY)
     assert [check(v) for v in (1, 7, 61)] == [1, 7, 61]
+
+
+def test_a_text_is_kept_trimmed_up_to_its_length_and_never_blank():
+    # R3.11: a blank is refused, never kept as an empty name.
+    check = settings._text(5)
+    assert [check(v) for v in ("a", " abcde ")] == ["a", "abcde"]
+    for blank in ("", "   "):
+        assert refusal(check, blank) == ("cannot be empty", "Must be cannot be empty.")
+    assert refusal(check, "abcdef") == ("at most 5 characters", "Must be at most 5 characters.")
+    assert refusal(check, None) == ("text", "Must be text.")
+
+
+def test_an_optional_text_left_blank_is_none_and_otherwise_a_text():
+    check = settings._optional_text(5)
+    assert [check(v) for v in (None, "", " ab ", "abcde")] == [None, None, "ab", "abcde"]
+    assert refusal(check, "abcdef") == ("at most 5 characters", "Must be at most 5 characters.")
+    assert refusal(check, 5) == ("text", "Must be text.")
+
+
+def test_an_optional_whole_number_is_none_or_a_whole_number_in_its_range():
+    # S16.17: keepStatementsYears is none (kept for ever) or 1 to 100 years.
+    check = settings._optional_int(1, 100)
+    assert [check(v) for v in (None, 1, 100)] == [None, 1, 100]
+    assert refusal(check, 0) == ("between 1 and 100", "1 or more.")
+    assert refusal(check, 101) == ("between 1 and 100", "100 or less.")
+    assert refusal(check, "") == ("a whole number", "Must be a whole number.")
+
+
+def test_a_choice_takes_each_of_its_options_and_names_them_all_when_refused():
+    check = settings._choice("starttls", "tls", "none")
+    assert [check(v) for v in ("starttls", "tls", "none")] == ["starttls", "tls", "none"]
+    for value in ("ssl", "", None, "TLS"):
+        assert refusal(check, value) == (
+            "one of starttls, tls, none",
+            "Must be one of starttls, tls, none.",
+        ), value
+
+
+@pytest.mark.parametrize("key", ["publicUrl", "linkAddress"])
+def test_an_address_left_blank_is_none(key):
+    assert settings.coerce(key, "") is None
+
+
+def test_an_address_loses_only_its_trailing_slashes():
+    assert settings.coerce("publicUrl", "https://money.example.lan/TAX//") == (
+        "https://money.example.lan/TAX"
+    )
+    assert settings.coerce("publicUrl", "https://money.example.lan/TAX") == (
+        "https://money.example.lan/TAX"
+    )
+
+
+@pytest.mark.parametrize("initials", ["A", "AB", "ABC"])
+def test_initials_are_one_to_three_letters_with_a_colour_in_either_case(initials):
+    # S16.1: the household's avatar; a colour's hex digits in upper or lower case.
+    value = {"kind": "initials", "initials": initials, "color": "#3B7A5F"}
+    assert settings.coerce("householdAvatar", value) == value
