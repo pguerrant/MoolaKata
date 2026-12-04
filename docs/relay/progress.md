@@ -332,3 +332,53 @@ Doubts:
 - The demo's `no-cache` is no requirement's word (S13.7.7 names only its CSP); pinned as the
   code's stated rule (the mockup changes with a release under one address), as batch 61's
   `no-store`.
+
+## Batch 63
+
+Files: `web/server/tests/test_tags_records.py` (1 new test),
+`web/server/tests/test_tasks_schedules_and_limits.py` (new, 6 tests and a `tokyo` fixture: the
+tasks' tests are in `test_core.py`, which no lane adds to, notes item 15).
+
+Counts (34): killed 23 (one of them local, below), standing 0, queued 11, bug 0, still left 0.
+
+Killed: `dropped_with` all 13 (a tag deleted comes off its live links by its owner at the one
+instant of its own deletion; another tag on the item stays; a link taken off earlier keeps its
+`deletedAt` and `deletedById`: notes 13a and 24); `Daily.next_due` 5, 28 (Chicago's day, not
+the machine's, and the result in UTC, with the machine's `TZ` set to Asia/Tokyo), 9 (never run,
+due at the latest time of day at or before start); `TaskContext.wait_for` 2 and
+`ProviderLimits.acquire` 5 (a wait of half a second ends with `Stopping` once the server stops);
+`ProviderLimits.delay` 4, 6 (a provider with no limits is called at once); `Tasks.__init__` 16
+(every run shares the tasks' limits: a second run's hourly call ends with `Later`);
+`Tasks.register` 5, 9 (a task registered with its last run shows it and is due from it). Records
+through the tags world of batch 62; a fake monotonic clock passed to `ProviderLimits` (its own
+parameter); `clock.now` (the time source) made to move on at every reading in the tags test. No
+other stubs.
+
+Proof pending: memory (notes 23; killed in a scratch-copy trial, its job stopped at 12 GB, every
+test reaching `Tasks.__init__`):
+- `moolakata.tasks.xǁTasksǁ__init____mutmut_16`
+
+Queued:
+- `moolakata.tasks.xǁLaterǁ__init____mutmut_1`: equivalent: unread text: the exception's `args` show only in its repr in a log line; every catcher reads `.provider` and `.seconds`, and a run's error is the type's name alone.
+- `moolakata.tasks.xǁLaterǁ__init____mutmut_2`: equivalent: unread text, as 1.
+- `moolakata.tasks.xǁLaterǁ__init____mutmut_3`: equivalent: unread text, as 1 (no `Later` is pickled or copied, which would need both args).
+- `moolakata.tasks.xǁLaterǁ__init____mutmut_4`: equivalent: unread text, as 3.
+- `moolakata.tasks.xǁProviderLimitsǁacquire__mutmut_16`: mark: tuning value (the 60-second slice a limits wait re-checks in; a stop ends the wait at once either way), notes 14.
+- `moolakata.tasks.xǁTasksǁ__init____mutmut_1`: mark: tuning value (the pool's four workers; S13.4 names no number), notes 14.
+- `moolakata.tasks.xǁTasksǁ__init____mutmut_5`: mark: tuning value (the pool's size: Python's default in place of `workers`); no caller passes `workers`, so `remove:` the parameter is the other way.
+- `moolakata.tasks.xǁTasksǁ__init____mutmut_6`: equivalent: unread text: the worker threads' name prefix; no log format or other code reads a thread's name.
+- `moolakata.tasks.xǁTasksǁ__init____mutmut_8`: equivalent: unread text, as 6.
+- `moolakata.tasks.xǁTasksǁ__init____mutmut_9`: equivalent: unread text, as 6.
+- `moolakata.tasks.xǁTasksǁ__init____mutmut_10`: equivalent: unread text, as 6.
+
+Proof: `pguerrant/MoolaKata:47438379166` (run failed on one job's memory stop, the
+`Tasks.__init__` part, `mutate core.n-2`, 12 GB): killed 22, survived 5 (the five queued above
+that it ran), not run 7 (`Tasks.__init__` 1, 5, 6, 8, 9, 10, queued above, and 16, killed locally);
+every other killed one as counted.
+
+Doubts:
+- `Daily.next_due` 9 is killed by the never-run due time (the latest at or before start), which
+  only Settings' "next run" shows before the first tick: either way the task runs at start. If
+  that value is no rule, it is `equivalent:`.
+- `Daily.next_due` 28 is pinned as "the server's times are UTC whatever the machine's zone"
+  (the same instant either way; the offset shows in the API's `nextRun`).
