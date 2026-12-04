@@ -59,3 +59,38 @@ Proof: `pguerrant/MoolaKata:47380996537` (success): killed 22, survived 10. Ever
 Doubts:
 1. The memory test (iter 10, 12, 27) reads peak memory with `tracemalloc` and leans on CPython's zlib taking about twice a piece's output while it joins its buffers (2.0x the ceiling on the code). The 3.5x bound leaves about 1.5x of room on each side (5x on iter 12). If that reads as too fragile, the three are `mark:` instead, since nothing but memory tells them apart.
 2. The flush block's size check (iter 38, 39 equivalent) matters only at exactly the ceiling (iter 40). The owner may prefer to drop the check and keep the flush.
+
+## Batch 39
+
+Files: `web/server/tests/test_net.py`.
+
+Counts (26): killed 9, standing 0, queued 17, bug 0, still left 0.
+
+Killed: _Transport.handle_request 25, 27, 33, 34 (an answer in no coding announcing more than the ceiling is refused before a piece of its body is taken, its connection let go), 32, 36 (one decoding to exactly the ceiling is read whole, announcing exactly the ceiling, or as gzip announcing more coded bytes than the ceiling), 21, 22 (an empty or blank Content-Encoding names no coding: read as sent), 55 (a decoded answer names neither its coding nor the length of its coded bytes). Every answer comes from `httpx.MockTransport` in `net.network`'s place, the outside boundary, as the file's other tests.
+
+Queued:
+- `moolakata.net.xǁ_Networkǁ__init____mutmut_3`: mark: the pool's connection limit is a tuning value no requirement names (notes 14).
+- `moolakata.net.xǁ_Networkǁ__init____mutmut_13`: mark: as _Network 3.
+- `moolakata.net.xǁ_Networkǁ__init____mutmut_8`: equivalent: httpcore's `ConnectionPool` defaults `max_connections` to 10, the value given.
+- `moolakata.net.xǁ_Networkǁ__init____mutmut_4`: mark: the pool's kept-alive connections, a tuning value no requirement names.
+- `moolakata.net.xǁ_Networkǁ__init____mutmut_9`: mark: as _Network 4 (httpcore's default is None, unlimited).
+- `moolakata.net.xǁ_Networkǁ__init____mutmut_14`: mark: as _Network 4.
+- `moolakata.net.xǁ_Networkǁ__init____mutmut_5`: mark: how long an idle connection is kept, a tuning value no requirement names.
+- `moolakata.net.xǁ_Networkǁ__init____mutmut_10`: mark: as _Network 5 (httpcore's default is None, kept forever).
+- `moolakata.net.xǁ_Networkǁ__init____mutmut_15`: mark: as _Network 5.
+- `moolakata.net.xǁ_Transportǁhandle_request__mutmut_18`: equivalent: httpx's headers are read without regard to case.
+- `moolakata.net.xǁ_Transportǁhandle_request__mutmut_20`: equivalent: the default is lowered at once, so "IDENTITY" reads as "identity".
+- `moolakata.net.xǁ_Transportǁhandle_request__mutmut_28`: equivalent: as handle_request 18.
+- `moolakata.net.xǁ_Transportǁhandle_request__mutmut_51`: equivalent: as handle_request 18 (httpx's `__delitem__` lowers the name too).
+- `moolakata.net.xǁ_Transportǁhandle_request__mutmut_56`: equivalent: as handle_request 51.
+- `moolakata.net.xǁ_Transportǁhandle_request__mutmut_24`: equivalent: unread text: every caller reports a network error by its type alone (prices' sources and cboe, bitcoin's sources and node, links' `_unreachable`); certs only logs the type; quotes and refresh log `%r` only of an error a source didn't wrap, and every source wraps these.
+- `moolakata.net.xǁ_Transportǁhandle_request__mutmut_37`: equivalent: unread text, as handle_request 24.
+- `moolakata.net.xǁ_Transportǁhandle_request__mutmut_42`: equivalent: unread text: `_Decoded`'s host is read only in its refusals' words (`_too_large`, the damaged answer's DecodingError), as handle_request 24.
+
+Also (not counted, notes 3): handle_request 55, killed by a direct test of the decoded answer's headers, can't matter through a caller today: httpx never checks a response's Content-Length against what it reads, and no caller reads an answer's Content-Length (links' signing reads its own headers only). Kept as the rule the code's comment states ("httpx sees the answer as it now is"); not a `remove:`.
+
+Proof: `pguerrant/MoolaKata:47389905001` (success): killed 9, survived 17. Every change counted killed shows killed; the 17 survived are the queued ones. Each change was also tried first on a scratch copy of net.py (notes 1), giving the same split.
+
+Doubts:
+1. handle_request 25, 27, 33, 34 differ from the code only in when the refusal comes (before the body is taken, rather than after the ceiling's worth of it is read and decoded); the test pins that as the rule, since that early check is the only reason the line is there. If the owner reads the announced length as a mere saving, they're `mark:` or `remove:` of the early check instead.
+2. The _Network tuning values (pool size, kept-alive count, idle expiry) are queued `mark:`; the owner may prefer `# pragma: no mutate` on the whole pool constructor.
