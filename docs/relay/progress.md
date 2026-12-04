@@ -193,3 +193,27 @@ Proof: `pguerrant/MoolaKata:47426608144` (success): killed 38, survived 0.
 Doubts:
 1. The proposal's bounds (500 headers, 200-character headers and mapping values, 8 sample rows, 500 cells of 500 characters) are pinned as S9.8.4.2's field-by-field check of an untrusted worker, as batch 42's ruling kept the photo and text-layer bounds; the area PR would name them in S9.8.4.2 beside those.
 2. A proposal with no trailer is taken as trailer 0 (pinned as the code states); the owner may prefer refusing it as out of turn, like any other missing field of the answer, which would make 83, 85, 88 a `bug:` instead.
+
+## Batch 44
+
+Files: `web/server/tests/test_ratelimit_window.py`, `web/server/tests/test_ratelimit_sign_in.py` (new: SignInGuard's rules), `web/server/tests/test_reimbursements_sums.py` (new: `test_reimbursements.py` is lane 21's, notes 15).
+
+Counts (32): killed 27, standing 0, queued 5, bug 0, still left 0.
+
+Killed: Window.hit 4, wait 6, count 5 (S13.7.5: an event counts inside its window, gone from the count, the wait and the limit from the instant it lapses); hit 9, 10, wait 12, 13 (past the limit the wait runs to the oldest event's lapse; the clock starts past 0); Window.check 4, too_many 2, 10, 11 (refused as 429 `rate-limited`, "Too many calls. Try again in a moment.", Retry-After the whole seconds, at least 1); address_key 5, 6 (a host that isn't an address counts as itself; a missing one, None or the sign-in's "-", as one key); SignInGuard._trim 4 (a failure lapses at its instant, 15 minutes on); _count 4 (only failures inside 15 minutes lock); asked 1, 2 (by default the tenth reset request locks for 15 minutes); locked 13 (half a second left reads as half a second, 0 at the instant); _sweep 3, 6, 11 (S13.7.5.5: the sweep keeps failures, slowed usernames and wrong codes that still count, and they go on counting toward the lock, the pause and the fifth code, S10.1.6.3); failed 8 (a username holds only its failures of the last 15 minutes: a direct look at `_by_user`, notes 2 and 22); code_done 1 (a done two-step sign-in forgets its wrong codes); reimbursements._sums 11, 15, 20, 22 (a spending paid back by two deposits has their sum, a deposit paying two spendings theirs, another's pairing isn't in it, and the 501st id asked is summed once). Records built through the API (user, account, transactions, pairings); no stand-ins. Each change was tried first on a scratch copy of ratelimit.py and reimbursements.py (notes 1), giving the same split.
+
+Queued:
+- `moolakata.ratelimit.x_address_key__mutmut_10`: equivalent: `ip_network` reads `strict` as a truth value (`if strict:`), so None is False (notes 18).
+- `moolakata.ratelimit.xǁSignInGuardǁ_sweep__mutmut_1`: mark: the sweep's cadence (once a window) is a cost choice no requirement names; with `now + swept` it sweeps on every call, forgetting only what has already lapsed, sooner. No caller's answer differs: lapsed failures and ended locks count for nothing anyway, and a pending sign-in's codes go after 15 minutes when the sign-in itself lasts five (`twostep.pending_user` refuses it first); only `held()`, read by tests alone, shows the difference.
+- `moolakata.ratelimit.xǁSignInGuardǁlocked__mutmut_12`: equivalent: `left >= 0` differs only at `left == 0`, where it gives `left`, 0.0, the same as the 0.0 it replaces.
+- `moolakata.ratelimit.xǁSignInGuardǁdelay__mutmut_14`: equivalent: at n == 3, `min(5.0, 0.5 * (3 - 3))` is 0.0, the same as the 0.0 it replaces.
+- `moolakata.ratelimit.xǁSignInGuardǁcode_wrong__mutmut_14`: equivalent: the pop runs only when `n + 1 >= 5`, so four wrong codes are held under the key (n came from it, under the lock): it is always there, and pop's default is never used.
+
+Also (not counted, notes 3): asked 1, 2, killed by a direct call, are defaults no caller leaves: remove: `ui/session.py`, the one caller, always passes Settings' `lockoutFailures` and `lockoutMinutes`. And failed 8 is a second trim (notes 22): every caller asks `delay` for the username first, which trims it, so only the memory between the two differs.
+
+Proof: `pguerrant/MoolaKata:47434971361` (success): killed 27, survived 4, not run 1. Every change counted killed shows killed; the 4 survived and 1 not run (`locked` 12) are the queued ones.
+
+Doubts:
+1. failed 8 is killed by looking at the guard's private `_by_user` (no public count of a username's held failures; `held()` counts keys). Following notes 22 as a second trim; if the coordinator reads it as code no caller needs, it is `remove:` instead.
+2. `_sweep` 1 is queued `mark:` as a cost cadence (notes 14 in spirit: not a value, but a "how often" no requirement names). Batch 43 killed Window._sweep 5, 6, which forget wrongly; this one only forgets correctly, more often.
+3. address_key 6 is killed by asking that None and the sign-in's "-" be one key, a consistency the code gives (gate and hellos pass None, the sign-in "-"), rather than by naming data "XX-XX" (notes 13b). If that consistency isn't a rule (no limiter gets both), it is `equivalent:` instead.
