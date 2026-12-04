@@ -114,3 +114,45 @@ Doubts:
 - The batch's test commit (3eb0bc1c) went in with its subject line only: the `H1.29 (#644), lane
   17 batch 57` and `Co-Authored-By` lines were left off by mistake. Not amended (the brief
   forbids it); the squash's message is written at the PR.
+
+## Batch 58
+
+Files: `web/server/tests/test_settings.py` (5 tests, a `make_user` import and `dt`),
+`web/server/src/moolakata/settings.py` (a `# pragma: no mutate start`/`end` around `_d`, its
+reason above it; nothing else).
+
+Counts (40): killed 18, standing 12, queued 10, bug 0, still left 0.
+
+Killed: `row_of` 5, `saved` 8, 9 (a setting reads its own live row; another key's saved row, or
+its own deleted one, is none of it); `section` 7, 10, 11, 13 to 17, 19, 22, 24 (a section is
+every key of it, the saved ones as saved and a deleted one at its default, read for a member's
+request too: with no reason the read is woven with the member's access and finds no Setting);
+`put` 22, 26, 32 (who saved it, on a new row and a changed one, notes 13a); `time_of` 11
+(`06:45` is 6:45). Tests build rows with `settings.put` in the `unscoped` fixture's session;
+no stubs.
+
+Standing (import-time: `_d` runs only while the module is imported; what it built is tested by
+`test_every_setting_is_held_by_its_key_in_its_section_with_a_default_its_check_keeps`, and `_d`
+is marked):
+- `moolakata.settings.x__d__mutmut_1` to `_12`: standing: import-time.
+
+Queued:
+- `moolakata.settings.x_get__mutmut_14`, `_15`: equivalent: unread text, an `unscoped=` reason (notes 4).
+- `moolakata.settings.x_section__mutmut_20`, `_21`: equivalent: unread text, an `unscoped=` reason (notes 4).
+- `moolakata.settings.x_saved__mutmut_13`, `_14`: equivalent: unread text, an `unscoped=` reason (notes 4).
+- `moolakata.settings.x_section__mutmut_12`: equivalent: the result is built from the section's keys alone, so other sections' rows read as well change nothing.
+- `moolakata.settings.x_put__mutmut_13`, `_15`, `_16`: equivalent: the stored text is only ever read through `json.loads` (and the UI's save compares parsed values), so its key order can't show; `None`, absent and `False` are the same `sort_keys`.
+
+Proof: `pguerrant/MoolaKata:47387606551` (run succeeded): killed 18, survived 8 (the eight
+queued `section` 12, 20, 21, `saved` 13, 14, `put` 13, 15, 16), not run 2 (`get` 14, 15, queued
+above), missing 12 (the `_d` changes, no longer made under the mark); every killed one as
+counted. The helper exits 1 for the uncaught ones.
+
+Doubts:
+- `get` 14 and 15 came back "not run" (no test mapped to the reason's line, though `get` is
+  reached everywhere); they are queued as unread text either way.
+- The `_d` mark is a `start`/`end` pair (the change on the signature's `internal` default is on
+  its own line); checked with mutmut's own `get_ignored_lines`: lines 236 to 241.
+- The `put` `sort_keys` changes: the UI's save (`ui/settings.py`) writes `sort_keys=True` too;
+  if stored text should be canonical, that's a rule for the area PR to name, else the argument
+  could go (`remove:`).
