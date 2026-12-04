@@ -140,16 +140,18 @@ CONFIRMATIONS = 6  # recorded once this deep, about an hour (S1.6.2.6)
 
 
 def _price(s, btc_id: str, day: dt.date, owner: str) -> Decimal | None:
+    """Bitcoin's price on the day itself for its owner: an older one isn't that day's market
+    value, so a fee waits for its own (S8.19)."""
     from .. import valuation
 
     p = valuation.prices(s, [btc_id], day, owner=owner).get(btc_id)
-    return p.price if p is not None else None
+    return p.price if p is not None and p.asOf == day else None
 
 
 def _fee(s, a, btc, out: Transaction, fee_sats: int, txid: str) -> None:
     """A network fee paid in bitcoin disposes of its sats (S8.19): a sale of them at the day's
     price, taken from the lots like any sale, beside a fee of the same amount, so the cash is
-    unchanged. Without a price yet, both wait at 0 for the next sync to value them."""
+    unchanged. Without that day's price, both wait at 0 for a sync once it has one."""
     qty = Decimal(fee_sats) / SAT
     price = _price(s, btc.id, out.date, a.ownerId)
     value = (qty * price).quantize(Decimal("0.01")) if price is not None else Decimal(0)
@@ -176,7 +178,7 @@ def _fee(s, a, btc, out: Transaction, fee_sats: int, txid: str) -> None:
 
 
 def revalue_fees(s, account_id: str) -> None:
-    """Fees recorded before bitcoin had a price, valued now that it has one."""
+    """Fees recorded before bitcoin had their day's price, valued now that it has one."""
     rows = s.scalars(
         select(Transaction).where(
             Transaction.accountId == account_id,
@@ -220,8 +222,8 @@ def record(s, account_id: str, txs: list[sources.Tx]) -> int:
     for t in sorted(txs, key=lambda x: x.confirmedAt or dt.datetime.max.replace(tzinfo=dt.UTC)):
         if t.confirmedAt is None or not t.net or f"btc:{t.txid}" in have:
             continue
-        if t.confirmations is not None and t.confirmations < CONFIRMATIONS:
-            continue  # waits until it is deep enough
+        if t.confirmations is None or t.confirmations < CONFIRMATIONS:
+            continue  # waits until a read says it is deep enough (R3.11)
         sent = t.net < 0
         # Sent: what left for others; the fee is a sale of its own (S8.19). In a transaction
         # others put inputs into too (a coinjoin), the wallet's share of the fee is at most

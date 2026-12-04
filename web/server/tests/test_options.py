@@ -971,13 +971,67 @@ def test_an_option_trade_is_saved_with_its_contract_payee_and_who_made_it(server
         "Sell to open MSFT 20NOV26 480 P", "Wheel", "0.00", "1.0", "6.4")  # fmt: skip
     typed = saved(_trade(jane, brk, payee="  Schwab  ", amount="639.35"))
     assert (typed["payee"], typed["fees"]) == ("Schwab", "0.65")
-    blank = saved(_trade(jane, brk, payee="  ", kind="buy-to-open", amount="-640.65"))
-    assert blank["payee"] == "Buy to open MSFT 20NOV26 480 P"
+    blank = saved(_trade(jane, brk, payee="  ", kind="buy-to-open", right="call",
+                         amount="-640.65"))  # fmt: skip
+    assert blank["payee"] == "Buy to open MSFT 20NOV26 480 C"
     with server.db.read(unscoped="test") as s:
         made = s.get(Transaction, t["id"])
         assert made.createdById == jane.get("/ui/api/session").json()["user"]["id"]
     texts = [e["text"] for e in jane.get("/ui/api/activity").json()["items"]]
     assert sum("recorded a trade in Brokerage" in x for x in texts) == 3
+
+
+def _moved(c, acct, day, kind, iid, contracts):
+    return create(c, "Txn", accountId=acct, date=day, amount="0.00", kind=kind,
+                  instrumentId=iid, quantity=contracts, fees="0")  # fmt: skip
+
+
+def test_contracts_move_whole_and_no_more_out_than_held_that_day(jane):
+    """S3.9.1, S3.2: contracts moved in or out are whole, and no more move out than the
+    account holds of them, long, at the end of that day: refused at the count, made or changed;
+    shares move in parts as ever."""
+    brk = new_account(jane, name="Brokerage", type="brokerage")["id"]
+    assert opt(jane, brk, "buy-to-open", "2026-09-01", "1.00", contracts="2").status_code == 200
+    assert opt(jane, brk, "sell-to-open", "2026-09-01", "1.00", right="call").status_code == 200
+    held = {r["symbol"]: r["instrumentId"] for r in jane.get("/ui/api/positions").json()["open"]}
+    put, call = held["MSFT 20NOV26 480 P"], held["MSFT 20NOV26 480 C"]
+    whole = ("quantity", "contracts-invalid", "A whole number of contracts.")
+    assert _refused(_moved(jane, brk, "2026-09-02", "transfer-in", put, "1.5")) == [whole]
+    assert _refused(_moved(jane, brk, "2026-09-02", "transfer-out", put, "0.5")) == [whole]
+    for day, iid, count, holds in (("2026-09-02", put, "3", "2 long"),
+                                   ("2026-08-31", put, "1", "0 long"),
+                                   ("2026-09-02", call, "1", "1 short")):  # fmt: skip
+        assert _refused(_moved(jane, brk, day, "transfer-out", iid, count)) == [
+            ("quantity", "more-than-held", f"The account holds {holds} contracts of it.")
+        ], (day, count)
+    out = saved(_moved(jane, brk, "2026-09-02", "transfer-out", put, "2"))
+    assert _refused(change(jane, "Txn", out, quantity="2.5")) == [whole]
+    assert _refused(change(jane, "Txn", out, quantity="3")) == [
+        ("quantity", "more-than-held", "The account holds 2 long contracts of it.")]  # fmt: skip
+    assert _refused(change(jane, "Txn", out, date="2026-08-31")) == [
+        ("quantity", "more-than-held", "The account holds 0 long contracts of it.")]  # fmt: skip
+    assert saved(change(jane, "Txn", out, quantity="1"))["quantity"] == "1.0"
+    shares = saved(create(jane, "Txn", accountId=brk, date="2026-09-02", amount="0.00",
+                          kind="transfer-in", symbol="VTI", quantity="1.5", fees="0"))  # fmt: skip
+    assert shares["quantity"] == "1.5"
+
+
+def test_a_file_that_opens_against_a_contract_held_the_other_way_is_refused(server, jane):
+    """S3.2: the file's put sold to open meets the account long that put, a trade typed before
+    it: the file is refused, naming the trade and the day, and nothing of it is kept."""
+    from test_accounts import FIX, upload
+
+    a = new_account(jane, name="Brokerage", type="brokerage",
+                    institution="Example Brokerage")["id"]  # fmt: skip
+    r = option_trade(jane, a, "2026-08-02", "buy-to-open", "aapl", "put", "150", "2026-09-18",
+                     "1", "2.00", "0")  # fmt: skip
+    assert r.status_code == 200, r.text
+    job = upload(jane, a, "options.ofx", (FIX / "options.ofx").read_bytes())
+    assert (job["state"], job["error"]["message"]) == (
+        "failed", "AAPL 18 Sep 26 150 P sold to open on Aug 3, 2026 while the account is long 1 "
+        "of it. Fix the file, or record it on Positions.")  # fmt: skip
+    items = jane.get("/ui/api/transactions", params={"account": a}).json()["items"]
+    assert [t["kind"] for t in items] == ["buy-to-open"]
 
 
 # ---- Corporate actions as their dialog's draft records them (S2.4) ----
