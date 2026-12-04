@@ -68,3 +68,27 @@ Doubts:
 - Tried each change first on a scratch copy of `src/moolakata` (notes item 1; copy deleted after): exactly the 1 queued survived.
 - `x_join__mutmut_24` and `_26` (the hello's key defaulting to None) are killed by a hello with no key, which today's code refuses as a fingerprint mismatch and the change as a TypeError; the test pins the refusal and its words, which the admin who joined sees (S11.1.2: B checks A's key against the fingerprint before it sends the code).
 - PR #802 was still open at the batch's start (notes 17), so no merge of main was made.
+
+## Batch 21
+
+Files: `web/server/tests/test_link_manage.py` (added, for `answer_join`: an `invited` fixture (a real invitation through `manage.invite`, the clock fixed), `test_a_live_code_turns_its_invitation_into_a_request_from_the_joining_server` (with and without a certificate key `t`: every field of the link, its code forgotten (`codeHash` None), `lastOkAt`, the `link.request-received` activity for admins, and a second join with the spent code refused), `test_a_code_is_refused_from_the_instant_it_expires` (notes 9: at `codeExpiresAt` refused, a microsecond before taken), `test_a_code_answers_only_its_own_invitation_while_it_waits` (a code that is no invitation's with one waiting; an ended link and a removed invited link still holding their hashes, shapes nothing makes); for the directory: `test_a_peers_server_name_is_held_to_60_characters` (§4.2's bound: 60 kept, 61 refuses the directory in words naming the bound, the name kept before stays), `test_a_peers_user_with_an_empty_email_is_kept_with_none`). Stubs: only `certs.own_key_read` (reads this server's certificate over the network), as in batch 19; links, users, settings, secrets and activity are real rows. Before the batch, merged MojoKata main (eaa698f9, #802 merged; notes 17): no code of this area changed.
+
+Counts (19): killed 17, standing 0, queued 2, bug 0, still left 0.
+
+Queued:
+
+- `moolakata.links.manage.x_answer_join__mutmut_6` (line 310, `body.get("code") or "XXXX"`): equivalent: a join with no code hashes `""` or `XXXX`; no invitation's hash is either's (`invite`'s secret is `token_urlsafe(24)`), so both are refused as `code-used`; they differ only for an invitation whose secret is the tool's placeholder (notes 13b).
+- `moolakata.links.manage.x_answer_join__mutmut_42` (line 320, `body.get("address") or "XXXX"`): equivalent: a join with no address is refused by `client.checked_address` as `address-invalid`, in the same words, whether it reads `""` or `XXXX` (neither is `https://` with a host); no output differs.
+
+Also queued, though killed (notes item 3):
+
+- `moolakata.links.manage.x_answer_join__mutmut_16` (line 314, `Link.state == "invited"` dropped): shape: every way out of `invited` forgets the code (`answer_join` and `set_state`'s end set `codeHash` None; `link-again` never reaches an invitation, which has no peer key), so no link but a waiting invitation holds a hash and the filter restates that. Killed by an ended row built still holding one. Keep it as the query's statement, or remove it.
+- `moolakata.links.manage.x_answer_join__mutmut_17` (line 314, `Link.deleted == false()` dropped): shape: only `link-again` removes a link, and only an ended one, so no invitation is removed; killed by an invited row built removed.
+
+Proof: `pguerrant/MoolaKata:47380917346`, killed 17, survived 2 (exactly the 2 queued), in about 35 minutes.
+
+Doubts:
+
+- Tried each change first on a scratch copy of `src/moolakata` (notes item 1; copy deleted after): exactly the 2 queued survived.
+- `x_answer_join__mutmut_56` (`codeHash = ""`) is killed by pinning a spent code's hash as None. `""` matches no code's hash either, so a reused code is refused both ways; the test states "a spent code is forgotten, nothing of it kept", which may be read as pinning a representation (as `connector/manage.py` does, it also sets None).
+- `x__text__mutmut_5` is killed by a peer's user sent with `email: ""` kept with no email (None). §4.2 says each field is "absent or null or within its bound"; `_text`'s docstring reads an empty one as absent, and the test pins that reading. If the owner would rather an empty email be refused or kept as `""`, the test changes with it.
