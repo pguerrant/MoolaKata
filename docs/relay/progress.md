@@ -141,3 +141,21 @@ Doubts:
 - `Pulls.__init__` (mutants 1 and 2) runs in the app only at import (`PULLS = Pulls()`), the import-time kind of `docs/mutation-testing.md`. A test can make a `Pulls()` of its own, though, so I killed both with a direct test of the class's rule (notes 2) rather than marking them `# pragma: no mutate`; `test_races.py` already tests `PULLS` itself across two servers. If the coordinator reads the kind as covering any code the app runs only at import, mark the two lines instead and keep the test.
 - `x_set_state__mutmut_42` (`codeHash = ""`) is killed by pinning a withdrawn invitation's hash as None, as in batches 21 and 22. `""` matches no code either, so the test pins "nothing of the code is kept" rather than a refusal that differs.
 - `x_approve__mutmut_27` (`suppress(None)`) is killed by an approval whose peer can't be reached: the change turns the peer's `unreachable` into a TypeError out of `approve`, where the code keeps the approval and leaves the other side to learn at its next exchange.
+
+## Batch 24
+
+Files: `web/server/tests/test_link_manage.py` (added, for `_exchange` through `manage.exchange`: an `_exchanges` stand-in answering each exchange in turn (deliver and next answered as a peer would), `_sent`, `_directory`, and `_answer` (a peer paused there answers `registryOnly` with no directory, as `answer_exchange` does); `test_a_link_waiting_for_the_other_servers_admin_sends_no_directory_and_waits_quietly` (the body `{have, wantFull}` exactly; `link-requested` raises nothing and leaves no error), `test_a_link_approved_over_there_turns_active_and_sends_its_directory_at_once` (the peer active and paused: active here, a second exchange with the directory, `PEER_PAUSED` for a paused peer), `test_a_link_paused_here_sends_its_removals_alone_and_its_copy_key_only_once_it_has_one` (§4.3.2: `copyKey` absent before the copy has one), `test_a_link_paused_here_while_its_exchange_is_out_takes_the_answers_removals_alone` (paused by an admin while the call is out, the peer answering as to an active link: no directory taken, no further call), `test_an_exchange_refused_for_now_or_failing_says_so_on_the_link` (busy, unreachable with and without an earlier failure, clock skew named), `test_an_exchange_the_peer_ended_or_has_no_link_for_is_kept_as_the_call_said`, `test_a_peers_version_is_the_one_its_last_answer_named`, `test_a_change_the_peer_sent_that_fails_here_shows_the_link_refusing_it` (a change with a bad signature, refused for real by `changes.verify`)). Stubs: the same as batches 19 to 23 (`client.call`, `certs.own_key_read`, the clock fixed); links, users, `serve`, `receive` and the copy's receipt files run for real.
+
+Counts (39): killed 37, standing 0, queued 2, bug 0, still left 0.
+
+Queued:
+
+- `moolakata.links.manage.x__exchange__mutmut_76`, `moolakata.links.manage.x__exchange__mutmut_77` (line 646, `"certificate-changed"` changed): equivalent: `certificate-changed` comes only from `client._unreachable`, always with the offered key (`net.CertificateRefused`'s fingerprint; a peer's own refusal of that code is read as `refused` by `client.peer_code`), so `call` has already set the link's `lastError` to the same message and `failingSince` to `failingSince or now`; the change sets both again to the same values.
+
+Proof: `pguerrant/MoolaKata:47405532687`, killed 37, survived 2 (exactly the 2 queued), in about 29 minutes.
+
+Doubts:
+
+- I tried each change first on a scratch copy of `src/moolakata` (notes item 1) and deleted the copy afterwards. Exactly the 2 queued changes survived.
+- Mutants 107 and 108 (`link.state == "paused"` in `removals`) are killed only by a link paused here while its exchange call is out: in a plain exchange the paused link's body asks `registryOnly`, and the peer's answer then carries it, so `out.get("registryOnly")` alone would decide. The test makes the race with the pause inside the stand-in's answer.
+- Mutant 50 (`copyKey` sent always, as null) is killed by pinning the body without the key: link-protocol.md §4.3.2 says it is absent before the copy has one. The peer's `_copy_key` reads null and absent alike, so the difference is the protocol's wording rather than an output the peer acts on.
