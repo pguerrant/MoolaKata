@@ -209,3 +209,34 @@ Ruling (coordinator, notes item 22): a second guard is kept and tested directly,
 one is), no longer queued `remove:`. Counts (40) as ruled: killed 34, standing 0, queued 6,
 bug 0, still left 0. Proved with batch 60's proof (its name added to `batch-60.names` for that
 run).
+
+## Batch 60
+
+Files: `web/server/tests/test_static.py` (2 tests, a `page_csp` import);
+`docs/relay/batch-60.names` (batch 59's `moolakata.sharing.x_link_live__mutmut_10` added for
+this proof, per the ruling above).
+
+Counts (15): killed 9, standing 0, queued 6, bug 0, still left 0.
+
+Killed: `page_csp` 1 to 3 (the page's policy is S17.3.3's strict one, pinned whole with its
+nonce); `Static.page` 25 to 30 (the dev server's page says `mk-dev` "1", any other ""; a
+hand-written template in `tmp_path`). No stubs.
+
+Queued:
+- `moolakata.static.xǁStaticǁpage__mutmut_2`: mark: the nonce's size (18 bytes) is a value no requirement names (notes 14); None gives 32 bytes, as unguessable.
+- `moolakata.static.xǁStaticǁpage__mutmut_3`: mark: the nonce's size, 19 bytes in place of 18 (notes 14).
+- `moolakata.static.xǁStaticǁpage__mutmut_42`: equivalent: header names are case-insensitive and Starlette lowercases them as it builds the response (`init_headers`), so the same `cache-control` is sent.
+- `moolakata.static.xǁStaticǁpage__mutmut_43`: equivalent: as 42, `CACHE-CONTROL` sent as `cache-control`.
+- `moolakata.static.xǁStaticǁpage__mutmut_47`: equivalent: as 42, for `content-security-policy`.
+- `moolakata.static.xǁStaticǁpage__mutmut_48`: equivalent: as 42, `CONTENT-SECURITY-POLICY`.
+
+Proof: `pguerrant/MoolaKata:47408390645` (run succeeded): killed 10 (the nine above and batch
+59's `link_live` 10, as its ruling counts it), survived 6 (the six queued above); every killed
+one as counted.
+
+Doubts:
+- The nonce's size: S17.3.3 names a nonce but no size. If the owner wants a floor (CSP's
+  advice is at least 128 bits; 18 bytes is 144), that is a rule to name, and a test of the
+  nonce's length would then kill 2 and 3 rather than mark them.
+- The header-name case changes (42, 43, 47, 48) are `equivalent:` by Starlette's lowercasing,
+  not by a mark: no test can see them through a response.
