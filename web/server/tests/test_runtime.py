@@ -114,21 +114,28 @@ def _task(server, name):
 
 
 def test_the_mail_task_sends_what_waits_with_smtp_as_settings_have_it(server, monkeypatch):
-    """S16.2: with emails waiting, the task sends them by Settings › Email's SMTP, stopping
-    when the server does; with none, it asks nothing of SMTP."""
+    """S16.2: with emails waiting, the task sends them by Settings › Email's SMTP, its password
+    opened with the server's secrets key, through the egress guard (S13.5), stopping when the
+    server does; with none, it asks nothing of SMTP."""
     from moolakata import settings
+    from moolakata.mail import SMTP_SECRET
+    from moolakata.store.repos import secrets as secret_repo
 
     mailer = server.services.mailer
     sent = []
-    monkeypatch.setattr(mailer, "send_waiting", lambda smtp, guard, stop: sent.append((smtp, stop)))
+    monkeypatch.setattr(
+        mailer, "send_waiting", lambda smtp, guard, stop: sent.append((smtp, guard, stop))
+    )
     _task(server, "mail")
     assert sent == [], "nothing waiting"
     with server.db.tx(unscoped="test") as s:
         settings.put(s, "smtpHost", "smtp.home.lan", None)
+        secret_repo.put(s, server.keys.secrets, *SMTP_SECRET, "an smtp password", None)
     monkeypatch.setattr(mailer, "waiting", lambda: ["an email"])
     stop = _task(server, "mail")
-    [(smtp, given)] = sent
-    assert smtp.host == "smtp.home.lan" and given is stop
+    [(smtp, guard, given)] = sent
+    assert smtp.host == "smtp.home.lan" and smtp.password == "an smtp password"
+    assert guard is server.guard and given is stop
 
 
 def test_a_phrase_checked_on_the_host_reruns_the_alerts_at_once(server, monkeypatch):
@@ -397,3 +404,213 @@ def test_a_tasks_end_is_told_by_its_name_and_looks_at_the_alerts_unless_it_raise
         ("quotes", False),
     ):
         assert asyncio.run(ended(name)) == ([Event("task", {"name": name})], looks), name
+
+
+def test_each_task_resumes_from_its_last_run_on_the_schedule_its_requirement_names(server):
+    """S13.4: a task's last run, kept across a restart, is where its schedule runs on from: the
+    hourly prune, bitcoin reads (S1.6.2) and link pulls (S11.4), the daily look at the
+    certificate (S13.3), email every five minutes (S16.2), the copies' sweeper every minute
+    (S11.9.4.2), the alerts every 15 minutes (S12.11.2) and the host's events within a quarter
+    of an hour (S15.4.7); backups (S14.6) and prices at the times Settings has, the quotes at
+    its interval (S4.4.1)."""
+    import datetime as dt
+
+    from moolakata import settings, timezones
+    from moolakata.store.entities.core import TaskRun
+    from moolakata.tasks import Daily, Every, Spaced
+    from moolakata.tasks import TaskRun as Run
+
+    names = [
+        "backups", "pruning", "certificate", "prices", "quotes", "mail", "options", "bitcoin",
+        "links", "linked-copies", "alerts", "host-events", "alert-summaries",
+    ]  # fmt: skip
+    at = dt.datetime(2026, 12, 1, 3, 0, tzinfo=dt.UTC)
+    # Each its own run, so one task's can't stand in for another's.
+    runs = {
+        name: Run(at + dt.timedelta(minutes=i), at + dt.timedelta(minutes=i, seconds=9), f"E{i}")
+        for i, name in enumerate(names)
+    }
+    with server.db.tx(unscoped="test") as s:
+        for name, run in runs.items():
+            s.add(
+                TaskRun(name=name, startedAt=run.started, finishedAt=run.finished, error=run.error)
+            )
+        settings.put(s, "backupTime", "04:15", None)
+        settings.put(s, "priceRefreshTime", "18:05", None)
+        settings.put(s, "priceRefreshZone", "America/Chicago", None)
+        settings.put(s, "watchlistQuoteMinutes", 45, None)
+    runtime.register_tasks(server)
+    tasks = server.tasks._tasks
+    assert {name: task.last for name, task in tasks.items()} == runs
+    every = {
+        "pruning": 3600, "certificate": 86400, "mail": 300, "bitcoin": 3600, "links": 3600,
+        "linked-copies": 60, "alerts": 900, "host-events": 900,
+    }  # fmt: skip
+    assert {name: tasks[name].schedule for name in every} == {
+        name: Every(seconds) for name, seconds in every.items()
+    }
+    backups, prices, quotes = (tasks[n].schedule for n in ("backups", "prices", "quotes"))
+    assert type(backups) is Daily and backups.at() == (dt.time(4, 15), timezones.host_zone())
+    assert type(prices) is Daily and prices.at() == (dt.time(18, 5), "America/Chicago")
+    assert type(quotes) is Spaced and quotes.minutes() == 45
+    # How often option expiry and the daily summaries look is no requirement's number: only
+    # that they come round again after their last run.
+    status = server.tasks.status()
+    for name in ("options", "alert-summaries"):
+        assert type(tasks[name].schedule) is Every, name
+        assert status[name]["nextRun"] > runs[name].started, name
+
+
+def test_the_registered_tasks_record_each_run_as_their_last(server):
+    """S13.4: each task's run, once it ends, is recorded as its last, which Settings shows."""
+    import datetime as dt
+
+    from moolakata.tasks import TaskRun as Run
+
+    runtime.register_tasks(server)
+    at = dt.datetime(2026, 12, 1, 3, 0, tzinfo=dt.UTC)
+    run = Run(at, at + dt.timedelta(seconds=3), "TaskError: Tiingo answered 401")
+    server.tasks._record("prices", run)
+    assert runtime.last_runs(server) == {"prices": run}
+
+
+def test_a_backup_run_makes_one_of_this_store_and_keeps_the_days_settings_say(server, monkeypatch):
+    """S14.6, S16.12: the backups task makes a backup of this server's store, then keeps the
+    most recent days that have one, as many as Settings › Backups' *Copies kept*, the rest
+    pruned. The backup itself is a stand-in making today's folder (a real one takes seconds
+    of the database's key derivation, and its own tests are maintenance's)."""
+    from moolakata import clock, settings
+    from moolakata.store import maintenance
+    from moolakata.store.maintenance import BACKUP_PREFIX, backups
+
+    config = server.config
+    config.backup_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    older = [f"{BACKUP_PREFIX}2020010{d}-023000" for d in range(1, 6)]
+    for name in older:
+        (config.backup_dir / name).mkdir()
+    today = BACKUP_PREFIX + clock.now().strftime("%Y%m%d-%H%M%S")
+    made = []
+
+    def backup(config, store):
+        made.append((config, store))
+        (config.backup_dir / today).mkdir()
+
+    monkeypatch.setattr(maintenance, "backup", backup)
+    with server.db.tx(unscoped="test") as s:
+        # Neither the default 14 nor the least kept, 3: only the setting gives 4.
+        settings.put(s, "backupCopies", 4, None)
+    _task(server, "backups")
+    assert made == [(config, server.store)]
+    assert [p.name for p in backups(config)] == [*older[-3:], today]
+
+
+def test_the_hourly_prune_removes_one_time_tokens_from_their_expiry_on(server):
+    """schema.md §4.4.1: a one-time token is removed from the instant it expires (an expiry
+    counts from its instant on); one still live is kept."""
+    import datetime as dt
+
+    from sqlalchemy import select
+
+    from moolakata import clock
+    from moolakata.store.entities.users import OneTimeToken, User
+
+    now = dt.datetime(2026, 12, 1, 12, 0, tzinfo=dt.UTC)
+    clock.fix(now)
+    try:
+        with server.db.tx(unscoped="test") as s:
+            admin = s.scalars(select(User.id)).one()
+            for seconds in (-1, 0, 1):
+                s.add(
+                    OneTimeToken(
+                        tokenHash=f"token {seconds}",
+                        purpose="reset",
+                        userId=admin,
+                        createdAt=now - dt.timedelta(hours=1),
+                        expiresAt=now + dt.timedelta(seconds=seconds),
+                    )
+                )
+        _task(server, "pruning")
+        with server.db.read(unscoped="test") as s:
+            kept = s.scalars(select(OneTimeToken.tokenHash)).all()
+    finally:
+        clock.fix(None)
+    assert kept == ["token 1"]
+
+
+def test_option_expiry_runs_as_the_server_for_todays_date(server, monkeypatch):
+    """S3.6: the options task looks at every account's options, as the server's own work
+    (schema.md §7.6), for today: the real look runs, with no option to end."""
+    import datetime as dt
+
+    from moolakata import clock, options
+
+    looked = []
+    real = options.expire_due
+
+    def expire_due(s, today):
+        looked.append(today)
+        return real(s, today)
+
+    monkeypatch.setattr(options, "expire_due", expire_due)
+    clock.fix(dt.datetime(2026, 12, 1, 12, 0, tzinfo=dt.UTC))
+    try:
+        _task(server, "options")
+    finally:
+        clock.fix(None)
+    assert looked == [dt.date(2026, 12, 1)]
+
+
+def test_each_task_hands_its_work_the_server_and_its_run(server, monkeypatch):
+    """S13.4: each task's body is its own work, given this server and, where it takes one, the
+    run's context (its stop and the providers' limits): prices and the Watchlist's quotes
+    (S4.4), bitcoin wallets (S1.6.2), link pulls after the certificate's announcement (S11.4),
+    the copies' sweeper (S11.9.4.2), the alerts and their daily summaries (S12.11), the host's
+    events (S15.4.7). Each is a stand-in recording what it was given."""
+    import threading
+
+    from moolakata import alerts
+    from moolakata.bitcoin import sync
+    from moolakata.links import copies, manage
+    from moolakata.tasks import TaskContext
+
+    given = []
+
+    def records(name, answer=None):
+        return lambda *a: given.append((name, a)) or answer
+
+    monkeypatch.setattr(runtime.pricing, "refresh", records("prices"))
+    monkeypatch.setattr(runtime.quotes, "refresh", records("quotes"))
+    monkeypatch.setattr(sync, "sync_all", records("bitcoin"))
+    monkeypatch.setattr(manage, "announce_certificate", records("announce"))
+    monkeypatch.setattr(manage, "exchange_all", records("links"))
+    monkeypatch.setattr(copies, "sweep", records("linked-copies", []))
+    monkeypatch.setattr(alerts, "evaluate", records("alerts", []))
+    monkeypatch.setattr(alerts, "daily_summaries", records("alert-summaries", 0))
+    monkeypatch.setattr(runtime, "take_host_events", records("host-events", set()))
+    runtime.register_tasks(server)
+    expected = []
+    for name, with_run in (
+        ("prices", True),
+        ("quotes", True),
+        ("bitcoin", True),
+        ("links", True),
+        ("linked-copies", False),
+        ("alerts", False),
+        ("alert-summaries", False),
+        ("host-events", False),
+    ):
+        ctx = TaskContext(name, threading.Event(), server.tasks.limits)
+        server.tasks._tasks[name].run(ctx)
+        if name == "links":
+            expected.append(("announce", (server,)))
+        expected.append((name, (server, ctx) if with_run else (server,)))
+    assert given == expected
+
+
+def test_an_email_queued_asks_the_mail_task_at_once(server):
+    """S16.2: email is sent at once when it is queued, not at the task's next five minutes."""
+    runtime.register_tasks(server)
+    mail = server.tasks._tasks["mail"]
+    assert not mail.requested
+    server.services.mailer.notify()
+    assert mail.requested
