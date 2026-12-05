@@ -340,3 +340,38 @@ Doubts:
 2. 102 to 104 are queued `remove:` rather than killed by pinning the whole detail: no reader of the set-aside count exists; if the owner wants the text to name it, they become killable once it does.
 
 Filed: the Activity bug is MojoKata/MoolaKata#832, cited in its test's xfail reason.
+
+## Batch 51
+
+Files: `web/server/tests/test_runtime.py` (also, first and in its own commit: batch 50's bug filed as #832, cited in its test's xfail reason).
+
+Counts (23): killed 3, standing 0, queued 20, bug 0, still left 0.
+
+Killed: record_reencryption 9, 14, 18 (S15.7.4, S10.8: the re-encryption an unlock ran is recorded in Activity for the admins, by no one; the test reads it back through an admin's own scoped session, so the access view decides: `forAdmins` None, left out (its default False) or False hides it). The re-encryption's report file is written by hand in the data directory (its run is reencrypt.py's, tested there). Each change was tried first on a scratch copy of runtime.py (notes 1, 30: an absolute PYTHONPATH, the unchanged copy passing and a broken one failing), giving the same split. runtime.py is the same at 849031dd and current MojoKata main (notes 25).
+
+Queued:
+- `moolakata.runtime.x_record_reencryption__mutmut_4`: equivalent: as record_run 1 (batch 46): the session only adds an Activity row; `scoping._scope` looks only at selects, the write checks run only for a user's session (and Activity is kept by the server), so a session naming no reason writes the same.
+- `moolakata.runtime.x_record_reencryption__mutmut_10`: remove: the `keys.reencrypted` entry's detail (why, receipts and secrets set aside, copies) is read by nothing: its text (`ui/activity.py`) names none of it, the API hands out only the text, and Settings › Key storage reads the last re-encryption from its report file (S16). As check_restored 102 (batch 50): the owner may want the text to name some of it instead (S15.7.4 says what a rotation's entry holds, not a re-encryption's).
+- `moolakata.runtime.x_record_reencryption__mutmut_15`: remove: as record_reencryption 10 (the detail left out).
+- `moolakata.runtime.x_record_reencryption__mutmut_19`: remove: as record_reencryption 10 (the `why` key).
+- `moolakata.runtime.x_record_reencryption__mutmut_20`: remove: as record_reencryption 10.
+- `moolakata.runtime.x_record_reencryption__mutmut_21`: remove: as record_reencryption 10 (the `why` value).
+- `moolakata.runtime.x_record_reencryption__mutmut_22`: remove: as record_reencryption 10.
+- `moolakata.runtime.x_record_reencryption__mutmut_23`: remove: as record_reencryption 10.
+- `moolakata.runtime.x_record_reencryption__mutmut_24`: remove: as record_reencryption 10 (the `receiptsSetAside` count).
+- `moolakata.runtime.x_record_reencryption__mutmut_25`: remove: as record_reencryption 10.
+- `moolakata.runtime.x_record_reencryption__mutmut_26`: remove: as record_reencryption 10.
+- `moolakata.runtime.x_record_reencryption__mutmut_27`: remove: as record_reencryption 10 (the `secretsSetAside` count).
+- `moolakata.runtime.x_record_reencryption__mutmut_28`: remove: as record_reencryption 10.
+- `moolakata.runtime.x_record_reencryption__mutmut_29`: remove: as record_reencryption 10.
+- `moolakata.runtime.x_record_reencryption__mutmut_30`: remove: as record_reencryption 10 (the `copies` outcomes).
+- `moolakata.runtime.x_record_reencryption__mutmut_31`: remove: as record_reencryption 10.
+- `moolakata.runtime.x_record_reencryption__mutmut_32`: remove: as record_reencryption 10.
+- `moolakata.runtime.x_record_reencryption__mutmut_33`: remove: as record_reencryption 10.
+- `moolakata.runtime.x_record_reencryption__mutmut_34`: remove: as record_reencryption 10.
+- `moolakata.runtime.x_record_reencryption__mutmut_35`: remove: as record_reencryption 10.
+
+Proof: `pguerrant/MoolaKata:47482236290` (success): killed 3, survived 20. Every change counted killed shows killed; the 20 survived are the queued ones.
+
+Doubts:
+1. The 19 detail changes are queued `remove:` as batch 50's set-aside count was, rather than killed by pinning a detail nobody reads. The host's `moolakata keys reencrypt` (keys/cli.py) queues a `keys.reencrypted` entry with the same detail, so whatever the owner decides (remove it, or have the text name what was set aside) applies to both.
