@@ -241,3 +241,23 @@ Doubts:
 - `x_exchange_all__mutmut_23` shows "no tests" in the proof, not survived: the run picks tests by changed line, and no test reaches the `break` (a stop asked while the run is between links). It is queued as an equivalent either way; a test stopping the run partway would reach it, but `break` and `return` can't differ there.
 - The hourly-run test uses a spy on `manage.exchange` (the module's own function, though it calls the real one): without it, the removed and state filters (mutants 10 and 11) are second guards no output shows, since `exchange` turns those links away itself. Notes 22 says to kill them directly; this is the only place their result can be seen.
 - `test_link_peers.py` and `test_link_receive.py` are new, for this lane's modules (no file for either existed), so later batches can add to them.
+
+## Batch 29
+
+Files: `web/server/tests/test_link_receive.py` (added, calling `receive.take` in process: `Source` (each link's peer its own key: `Link.peerKey` is unique), a `fixed` clock fixture, `_link`, `_row`, `_add_items`, `_items`, `_waiting`; `test_a_change_out_of_sequence_is_not_taken_and_the_next_exchange_asks_for_everything` (ahead, the same again and one naming no sequence: `needsFull` set, nothing taken, `gotSeq` and `pulledAt` unmoved; the next one and a full one far ahead taken, `needsFull` cleared), `test_a_change_touches_only_its_own_links_items` (a removal, a replaced item and a full change on one link, another link holding items of the same ids untouched), `test_a_shared_item_is_kept_with_what_the_peer_sent_of_it_within_its_bounds` (§4.2: kind cut at 20, "?" when none, `sharedAt` as sent or the time taken, `includeReceipts` as sent or False), `test_a_pull_under_way_keeps_how_far_it_has_come_until_it_has_all` (S11.7.1, five cases: under way with and without `through`, bytes 0 of 1, 0 of 0, all arrived, no progress), `test_a_change_taken_says_to_admins_how_many_items_it_added_changed_or_removed` (S11.8: count 3 of two items and one removal), `test_a_receipt_taken_stops_waiting_and_one_that_cant_be_fetched_waits_once_more` (S11.4: a delivered receipt's waiting row gone, a failed one's row a try more with the new reason, a new one waiting from now; another link's rows of the same ids untouched)). Stubs: the clock fixed, and the receipt fetch at `client.iter_file` (the network's edge; refuses as unreachable). Links, items, receipts' rows and activity are real.
+
+Counts (59): killed 57, standing 0, queued 2, bug 0, still left 0.
+
+Queued:
+
+- `moolakata.links.receive.x_take__mutmut_144` (line 108, `it.get("sharedAt") or ""` → `or "XXXX"`): equivalent: placeholder text (notes 13b); `fromisoformat("")` and `fromisoformat("XXXX")` both raise ValueError, so an item with no `sharedAt` is kept as shared now either way.
+- `moolakata.links.receive.x_take__mutmut_254` (line 146, `shares_of(s, None, change, here=True)`): equivalent: with `here=True`, `shares_of` reads this server's own users (`User.linkId.is_(None)`) and never reads `link_id`, so no output can differ.
+
+Proof: `pguerrant/MoolaKata:47446664685`, killed 57, survived 2 (exactly the 2 queued), in about 46 minutes.
+
+Doubts:
+
+- I tried each change first on a scratch copy of `src/moolakata` (notes item 1) and deleted the copy afterwards. Exactly the 2 queued changes survived.
+- `x_take__mutmut_39` (`unscoped=None` on the out-of-sequence write) is killed, not "unread text": `Link` is guarded, so a session naming neither user nor reason is refused (`scoping.Unscoped`) at `s.get(Link, …)`. Only the reason's absence matters; its words are not pinned.
+- `x_take__mutmut_176` is killed by pinning "?" as the kind of an item that came with none. The protocol allows an absent field and `take` keeps the registry before the copy's `_shape` (which refuses an item with no kind) ever sees it, so "?" is what the main database holds and shows; if the owner would rather such an item were refused at `take`, the test changes with that.
+- The data commit's message lacks the `H1.29 (#644), lane 19 batch 29` and `Co-Authored-By` lines: I committed it without them, then by slip ran a no-change `git commit --amend --no-edit` (before any push). I did not amend again to fix the message, as the brief forbids amending; the commit was pushed as it stands. The progress commit carries both lines.
