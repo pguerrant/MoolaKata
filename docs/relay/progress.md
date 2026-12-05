@@ -279,3 +279,22 @@ Doubts:
 - I tried each change first on a scratch copy of `src/moolakata` (notes item 1) and deleted the copy afterwards. Exactly the 1 queued change survived.
 - `x__take_removals__mutmut_47` (`row.viewers or "[]"` → `or "XX[]XX"`) is killed by an item whose `viewers` text is empty, made by hand: the column is NOT NULL with `'[]'` as its default and every writer stores `json.dumps` of a list, so no real row has it. I counted it killed as a second guard (notes 22) rather than queuing `shape:`; if the owner would rather drop the fallback, the item and its line in the test go with it.
 - Note 25: `links/receive.py` is the same at 849031dd and MojoKata main, so nothing in the batch is stale.
+
+## Batch 31
+
+Files: `web/server/tests/test_link_receive.py` (added: `_directory` (the peer's users kept through `manage.apply_directory`), `_shares`; `test_a_change_sent_names_its_viewers_by_this_links_remote_users_names` (S11.8, `shares_of(..., here=False)`: two links whose peers both have a user `u1` with different names, a user of this server among the viewers; names sorted and joined with ", ", "someone" for one the link doesn't know, an item with no kind "item", dashes read as spaces, no owner "someone's", an item naming no one with no "for"), `test_a_change_taken_names_its_viewers_by_this_servers_own_users_names` (S11.8, `here=True`: a remote user's local id and its id there are both "someone"), `test_an_ended_links_copy_and_what_this_server_knew_of_it_go_and_no_other_links` (S11.6, `receive.forget`: the link's items, its `LinkSent` rows, its copy folder and its access key (`copyPublicKey`, `copyKeyAt`, `copyKeyById`) gone; another link's all kept)). No stubs: links, remote and local users, items, sent rows and the copy folder are real.
+
+Counts (24): killed 23, standing 0, queued 1, bug 0, still left 0.
+
+Queued:
+
+- `moolakata.links.receive.x_shares_of__mutmut_21` (line 216, `[:20]` → `[:21]`): mark: how many shares one Activity line lists is a bound no requirement or user-visible text names (S11.8 and link-protocol.md say nothing of 20), a size kept in code like a chunk size (notes 14).
+
+Proof: `pguerrant/MoolaKata:47460430495`, killed 23, survived 1 (exactly the 1 queued), in about 52 minutes.
+
+Doubts:
+
+- I tried each change first on a scratch copy of `src/moolakata` (notes item 1) and deleted the copy afterwards. Exactly the 1 queued change survived.
+- `shares_of` is tested directly (notes 2) for the sent side; its caller is `manage._served`, which only records its result as Activity's `link.served` detail. The taken side is also pinned through `take` by batch 30's test.
+- If the owner would rather the 20-share bound were a rule (S11.8 naming it), `_mutmut_21` becomes a test of a change with 21 items.
+- Note 25: `links/receive.py` is the same at 849031dd and MojoKata main, so nothing in the batch is stale.
