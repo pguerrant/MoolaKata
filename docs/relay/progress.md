@@ -298,3 +298,20 @@ Doubts:
 1. The schedule test pins the intervals the requirements name (hourly, daily, five minutes, every minute, 15 minutes, a quarter of an hour) as `Every(n)` exactly; for the host's events "within a quarter of an hour" is read as at most 900 s, so 901 is killed. The two no requirement names (options hourly, summaries every ten minutes) are queued `mark:`, their `Every(None)` changes still killed by asking only that they come round again.
 2. The backup run's `maintenance.backup` is a stand-in (a real backup took 2.4 s here, over the brief's second); `prune` runs for real. The tasks' work in the hand-off test is stood in at each callee, as the file's mail, certificate and host-events tests already do.
 3. register_tasks 2, 3 are killed by calling the registered `Tasks`' private `_record` directly (notes 2): running a task through `tick` would also launch the backups, due at once with no last run.
+
+## Batch 49
+
+Files: `web/server/tests/test_runtime.py`.
+
+Counts (17): killed 15, standing 0, queued 2, bug 0, still left 0.
+
+Killed: restart 7, 9 to 18 (S15.7.2: a restart sends SIGTERM to the server's own process on its listener's loop, no sooner than the time given for the request's answer to go out first; a real event loop, `os.kill` a stand-in since it would stop the test, the wait bounded so a change that sends nothing fails rather than hangs); build 7, 10 (S15.7.2: the unlock hands the locked screen's progress, `server.reencrypting`, to the store it opens; `maintenance.open_store` is wrapped and called through, because a real re-encryption run takes 2.7 s here); _build 13, 14 (S17.7: the stub price source is saved at the unlock only in dev mode with `--stubs`. The `config.dev and` guard is tested directly with a hand-made config with stubs but no dev mode, notes 22: `dev_config` is the only place stubs are set, and it always sets dev). The builds run on a copy of the worker's database at head (about 0.1 to 0.45 s each). Each change was tried first on a scratch copy of runtime.py (notes 1, 30: an absolute PYTHONPATH, the unchanged copy passing and a broken one failing), with the same split. runtime.py is the same at 849031dd and MojoKata main 242f5840 (notes 25).
+
+Queued:
+- `moolakata.runtime.x_restart__mutmut_1`: mark: the one second a restart waits for the request's answer to go out is a tuning value no requirement names (S15.7.2 says only "restarts itself at once"; notes 14). Both callers in ui/settings.py use the default.
+- `moolakata.runtime.x__build__mutmut_5`: equivalent: unread text: the branch only writes a log line ("no users yet: ..."); what follows runs the same either way.
+
+Proof: `pguerrant/MoolaKata:47476338123` (success): killed 15, survived 2. Every change counted killed shows killed; the 2 that survived are the queued ones.
+
+Doubts:
+1. The restart changes that send nothing, or send it wrong (7, 9 to 11), fail only once the test's 10-second bound runs out, so each takes about 10 s to fail; on the unchanged code the test takes 0.05 s.
