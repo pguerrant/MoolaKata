@@ -509,3 +509,50 @@ Doubts:
   but the new entry's `createdAt` and the Activity row's `at` are later readings (their
   defaults). No survivor here turns on that, so no xfail was written; if the ruling covers
   them, it is a bug for an issue (the test would assert all three equal under a moving clock).
+
+## Batch 67
+
+Files: `web/server/tests/test_user_zones_change.py` (3 tests, with helpers), `web/server/tests/test_valuation_edges.py` (2 tests).
+
+Counts (38): killed 29, standing 0, queued 9, bug 0, still left 0.
+
+Killed: `_redate` 26, 28, 29, 32, 38, 42, 44, 46, 72-74 (a correction from Dec 31 to Tokyo, for
+a user with a history entry, dates again from 15:00 UTC Dec 30, the very instant included, to
+Tokyo's day, not the server's, and returns 3 for three dated again; a hand-typed one and one on
+the same day in both each lie between ones dated again, so a stop at either fails in either row
+order); 8, 9, 10, 12, 57 (her user's live wallet records alone: Bob's send and its fee's rows,
+the same txid, keep their date; so do her deleted record, a hand-made row with a moment in her
+checking account, and one typed in her wallet with no fitId: notes 22, second guards tested with
+hand-made rows); 59, 67-69 (a fee moved to Jan 1, with bitcoin's price on Dec 31 alone, waits at
+0 and its sale keeps no price, notes 16d; its deleted cash row stays as it was); `price_ahead` all
+8 (a read over three ledgers asks `_tiers` once, for the one owner whose accounts hold anything,
+on the day asked or from it to the last, and its later asks account by account ask nothing more;
+the owner holding nothing comes first); `positions` 1 (a read gives the same positions for an
+account and day when asked again, another day worked out on its own). Records through
+`make_user`, the API (wallets) and `sync.record`, the rest hand-made in unscoped sessions; the
+correction by `user_zones.change` in an unscoped session (to read its count). One pass-through
+wrapper: `valuation._tiers`, counting the asks (it still answers), as lane 21 batch 6 did.
+
+Queued:
+- `moolakata.user_zones.x__redate__mutmut_14`: equivalent: `Transaction.accountId` is Transaction's one foreign key to Account, so the join SQLAlchemy infers is the one written.
+- `moolakata.user_zones.x__redate__mutmut_16`: equivalent: as 14.
+- `moolakata.user_zones.x__redate__mutmut_25`: equivalent: SQLite's LIKE ignores ASCII case (no `case_sensitive_like` is set), so `BTC:%` matches what `btc:%` does.
+- `moolakata.valuation.x_prices__mutmut_8`: equivalent: `read_once`'s key names only this store of prices; no other read uses "prices", so any key (None here) keeps the same (as lane 1's `contract_of` 3).
+- `moolakata.valuation.x_prices__mutmut_11`: equivalent: as 8 ("XXpricesXX").
+- `moolakata.valuation.x_prices__mutmut_12`: equivalent: as 8 ("PRICES").
+- `moolakata.valuation.x_positions__mutmut_3`: equivalent: as prices 8, for "positions" (None).
+- `moolakata.valuation.x_positions__mutmut_6`: equivalent: as 3 ("XXpositionsXX").
+- `moolakata.valuation.x_positions__mutmut_7`: equivalent: as 3 ("POSITIONS").
+
+Proof: `pguerrant/MoolaKata:47469882747` (run failed on one job's memory stop: `mutate core.n-2`,
+valuation.py, peak 12.0 GB): killed 29, survived 3, not run 6. The 29 counted killed all show
+killed; the 3 survivors are `_redate` 14, 16, 25 (queued); the 6 not run are the queued key-name
+changes of `prices` and `positions` (`read_once`'s key, reached by every valuation test), which
+need no proof as they are queued (notes 20, 28). A scratch-copy trial showed the same 29 killed
+and 9 surviving before the proof.
+
+Doubts:
+- `price_ahead`'s 8 and `positions` 1 change no value, only how often prices are asked or
+  positions worked out; killed by pinning the docstrings' rules (asks once per owner; a read
+  works a ledger's positions out once a day), as lane 21's doubt 1 on `price_ahead` 6, 9. If
+  that is ruled no rule, they are `equivalent:` (or `mark:`), and both tests go.
