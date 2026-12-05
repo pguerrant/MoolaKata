@@ -614,3 +614,96 @@ def test_an_email_queued_asks_the_mail_task_at_once(server):
     assert not mail.requested
     server.services.mailer.notify()
     assert mail.requested
+
+
+def test_a_restart_stops_the_process_with_sigterm_once_the_answer_has_had_its_time(
+    config, monkeypatch
+):
+    """S15.7.2: the server stops itself cleanly (a SIGTERM to its own process, which start()
+    answers as a restart) on its listener's loop, after the time it gives the request's answer
+    to go out first. The signal is a stand-in: it would stop this test."""
+    import asyncio
+    import os
+    import signal
+
+    loop = asyncio.new_event_loop()
+    sent = []
+
+    def kill(pid, sig):
+        sent.append((pid, sig, loop.time()))
+        loop.stop()
+
+    monkeypatch.setattr(os, "kill", kill)
+    server = Server(config=config, loop=loop)
+    try:
+        asked = loop.time()
+        runtime.restart(server, after=0.05)
+        assert server.restarting
+        # Bounds the wait when nothing is sent: the test then fails rather than hangs.
+        loop.call_later(10, loop.stop)
+        loop.run_forever()
+    finally:
+        loop.close()
+    assert [(pid, sig) for pid, sig, _ in sent] == [(os.getpid(), signal.SIGTERM)]
+    assert sent[0][2] - asked >= 0.05
+
+
+def _build(server, migrated, master_key):
+    """The server unlocked as build() does it, on a copy of the worker's database at head (no
+    migrations to run)."""
+    import shutil
+
+    shutil.copy2(migrated[0] / server.config.db_path.name, server.config.db_path)
+    build(server, master_key)
+
+
+@pytest.mark.parametrize(
+    ("dev", "stubs", "stub_source"),
+    [(True, True, True), (True, False, False), (False, True, False)],
+)
+def test_the_stub_price_source_is_saved_only_in_dev_mode_with_stubs(
+    keyed_config, migrated, master_key, dev, stubs, stub_source
+):
+    """S17.7: dev mode's `--stubs` saves the stub price source at the unlock; without dev mode
+    the stubs never stand in for a real source, whatever the config says."""
+    import dataclasses
+
+    from sqlalchemy import select
+
+    from moolakata.store.entities.prices import PriceSource
+
+    server = Server(config=dataclasses.replace(keyed_config, dev=dev, stubs=stubs))
+    _build(server, migrated, master_key)
+    try:
+        with server.db.read(unscoped="test") as s:
+            names = s.scalars(select(PriceSource.name)).all()
+        assert ("stub" in names) is stub_source
+    finally:
+        server.tasks.stop()
+        server.db.dispose()
+
+
+def test_the_unlock_hands_the_locked_screens_progress_to_the_store_it_opens(
+    keyed_config, migrated, master_key, monkeypatch
+):
+    """S15.7.2: a re-encryption pending runs as the store opens, moving the progress the locked
+    screen follows. `open_store` is wrapped and called through: a real run takes over 2 s
+    (a backup and the database rekeyed), and opening the store is what hands the progress on."""
+    from moolakata.store import reencrypt
+
+    given = []
+    real = maintenance.open_store
+
+    def open_store(config, master_key, **kw):
+        given.append(kw.get("progress"))
+        return real(config, master_key, **kw)
+
+    monkeypatch.setattr(maintenance, "open_store", open_store)
+    server = Server(config=keyed_config)
+    server.reencrypting = reencrypt.Progress()
+    _build(server, migrated, master_key)
+    try:
+        assert len(given) == 1 and given[0] is server.reencrypting
+    finally:
+        server.tasks.stop()
+        server.db.dispose()
