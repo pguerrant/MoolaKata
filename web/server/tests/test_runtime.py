@@ -294,6 +294,26 @@ def test_no_reencryption_done_records_nothing(server):
         assert s.query(Activity).filter_by(kind="keys.reencrypted").count() == 0
 
 
+def test_a_reencryption_the_unlock_ran_is_in_activity_for_the_admins(server):
+    """S15.7.4, S10.8: the re-encryption an unlock carried out is recorded in Activity by the
+    server (no one did it), and the admins see it in theirs."""
+    import json
+
+    from moolakata.store import reencrypt
+    from moolakata.store.entities.core import Activity
+    from moolakata.store.entities.users import User
+
+    (server.config.data_dir / reencrypt.REPORT).write_text(
+        json.dumps({"why": "settings", "receiptsSetAside": ["a.mkr"], "copies": {}})
+    )
+    runtime.record_reencryption(server)
+    with server.db.read(unscoped="test") as s:
+        admin = s.query(User).one().id
+    with server.db.read(user=admin) as s:
+        entry = s.query(Activity).filter_by(kind="keys.reencrypted").one()
+        assert entry.actorId is None
+
+
 def test_each_links_copy_folder_is_known_by_its_name_at_the_unlock(server):
     """S11.9.1: a link's copy folder, by its random name, is loaded for its copy's paths."""
     from moolakata import ids
