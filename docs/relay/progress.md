@@ -344,3 +344,36 @@ Doubts:
 - `x_place_arrived__mutmut_41` (a record holding a file overwritten) is killed by a record that already has its file and a fetched row for it. The code then leaves that fetched row waiting (it is never placed, so never removed), and its sealed file stays in `receipts/` until the copy's sweep; the test doesn't pin that row either way. Noted for the links area PR, should the owner want such a row dropped.
 - `test_link_routes.py` is new: no file existed for `routes.py` of this lane's own (`test_link_parts.py`'s routes section and `test_links.py` are shared across the links lanes).
 - Note 25: `links/receive.py` and `links/routes.py` are the same at 849031dd and MojoKata main, so nothing in the batch is stale.
+
+## Batch 34
+
+Files: `web/server/tests/test_sealed.py` (added: `_opened_by_the_text` (a sealed file opened as S11.9.6 writes the format, using nothing of `sealed`: header, HKDF-SHA256 with the salt under the label, each chunk's nonce prefix + 4-byte big-endian counter + flag, associated data `link\nname\nn`); `test_a_sealed_file_is_the_format_the_requirements_write` (each of the three labels; data arriving in uneven pieces, an empty one among them, two whole chunks and a part), `test_a_counter_takes_all_four_bytes` (`_nonce` directly, notes 2: counters 1, 2**31 and 2**32-1), `test_a_file_that_doesnt_open_says_why_in_the_words_the_link_shows` (S11.9.5.3: `changes` apply puts `str(e)` in the link's `lastError`, which Settings shows admins: "not a sealed file" for a wrong magic and a short header, "an unknown chunk size", "a chunk fails its check: the file was changed or cut off"), `test_a_file_is_written_under_a_temporary_name_and_renamed_once_whole` (S11.9.6.6: the bytes written counted over pieces of 2, 0 and 3; no `.tmp` left; a write cut off leaves `<name>.tmp`, the suffix the receipts' sweeper and a failed fetch remove, and never the name)); `web/server/tests/test_link_routes.py` (`_link` takes `until`; added `test_a_refusal_for_the_links_state_has_words_and_a_pause_says_until_when` (link-protocol.md §4.3.6, §7: a paused link with an end says "until Mar 2, 14:05 UTC"; one paused with no end, an ended link holding a pause's end (as `answer_end` leaves a paused link the peer ended) and an invited one holding one say no "until"; every message a non-empty text), `test_receipts_delivered_ahead_are_held_by_link_until_their_change_takes_them` (`Delivered` directly: names and take by link, nothing left after a take, another link's kept)). No stubs.
+
+Counts (39): killed 32, standing 0, queued 7, bug 0, still left 0.
+
+Queued:
+
+- `moolakata.links.routes.x_in_state__mutmut_8` (line 66, `else ""` → `else "XXXX"`): equivalent: unread text: only the words of a refusal with no pause end change, not whether it says until when; link-protocol.md §7 says the message is for the caller's log (as batch 33's `not-linked` words).
+- `moolakata.links.sealed.x_seal__mutmut_3` (line 85, `token_bytes(32)` → `token_bytes(None)`): equivalent: `secrets.token_bytes(None)` gives its default of 32 bytes, the same salt length.
+- `moolakata.links.sealed.x_seal__mutmut_29` (line 92, `">I"` → `">i"` for `CHUNK`): equivalent: `CHUNK` is 65536, packed the same signed or not.
+- `moolakata.links.sealed.x_seal__mutmut_43` (line 97, `_nonce(prefix, n, False)` → `None`): equivalent: `_nonce` reads `last` for its truth only, so None and False give the same flag.
+- `moolakata.links.sealed.x_open_sealed__mutmut_25` (line 112, `">I"` → `">i"` unpacking the chunk size): equivalent: only the bytes of 65536 read as `CHUNK` either way; any other value, a negative one included, is refused "an unknown chunk size" alike.
+- `moolakata.links.sealed.x_open_sealed__mutmut_27` (line 112, `head[75:79]` → `head[75:80]`): equivalent: `head` is exactly `HEADER` (79) bytes by then, so both slices are the same four.
+- `moolakata.links.sealed.x_open_sealed__mutmut_48` (line 119, the next block read `or True`): equivalent: every caller passes an open file or `BytesIO`, whose `read` returns short only at the end, so the extra read after a short block returns `b""` either way (remove: the condition only saves that one read, if the owner prefers).
+
+Also queued, though killed (notes item 3):
+
+- `moolakata.links.sealed.x__nonce__mutmut_8` (line 62, `">I"` → `">i"`): shape: no file reaches 2**31 chunks (a receipt is bounded by `max_receipt`, an inbox by 500 MB), so the counter's sign never shows through `seal`; killed by `_nonce` directly at counters 2**31 and 2**32-1, S11.9.6.3's 4-byte counter (the Tink construction's, S11.9.6.7) read as unsigned.
+- `moolakata.links.sealed.x_write__mutmut_8`, `moolakata.links.sealed.x_write__mutmut_17`, `moolakata.links.sealed.x_write__mutmut_18` (lines 136 and 140, the byte count): remove: no caller reads `write`'s return (`changes.keep`, `receive.fetch_files`, `receive.keep_delivered`, `serve`'s sealed receipt call it for its effect alone), so it could return nothing; killed by pinning the count over several pieces.
+
+Proof: `pguerrant/MoolaKata:47477075618`, killed 32, survived 7 (exactly the 7 queued), in about 38 minutes.
+
+Doubts:
+
+- I tried each change first on a scratch copy of `src/moolakata` (notes items 1 and 30: an absolute PYTHONPATH; the unchanged copy passed and a deliberately broken one failed) and deleted the copy afterwards. Exactly the 7 queued changes survived.
+- The SealError words are pinned as behaviour, not queued as unread text: `changes` apply records `shown(str(e))` in the link's `lastError`, which Settings › Links shows admins (S11.9.5.3). If the owner reads them as log text, the nine `open_sealed` message changes become `equivalent:`.
+- `x_in_state__mutmut_4` (`and` → `or`) is killed by an ended link still holding `pausedUntil`: `set_state` clears it, but `answer_end` (the peer ending a link paused here) leaves it, so the shape is real. Noted for the links area PR, should the owner want `answer_end` to clear it.
+- `Delivered`'s three changes were likely caught already by batch 28's `test_link_manage.py` test (it makes a fresh `Delivered`); the direct test states the rule in the routes file.
+- Note 25: `links/routes.py` and `links/sealed.py` are the same at 849031dd and MojoKata main, so nothing in the batch is stale.
+
+Lane totals, batches 18 to 34 (600): killed 542, standing 0, queued 58, bug 0, still left 0.
