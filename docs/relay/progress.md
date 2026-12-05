@@ -338,3 +338,5 @@ Proof: `pguerrant/MoolaKata:47479924703` (success): killed 26, survived 3. Every
 Doubts:
 1. The Activity bug sits in `ui/activity.py` (another lane's module), but its test is in `test_runtime.py`, beside the check that writes the entry; the fix (render filling `receipts` and `secrets` from the detail) may want it moved with it. The xfail expects "0 receipts and 0 secrets", the template's own wording; "1 receipts" would read badly, which the fix may also want to settle.
 2. 102 to 104 are queued `remove:` rather than killed by pinning the whole detail: no reader of the set-aside count exists; if the owner wants the text to name it, they become killable once it does.
+
+Filed: the Activity bug is MojoKata/MoolaKata#832, cited in its test's xfail reason.

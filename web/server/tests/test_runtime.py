@@ -272,7 +272,7 @@ def test_a_restores_check_is_in_activity_for_the_admins_with_what_doesnt_open(se
 @pytest.mark.xfail(
     strict=True,
     reason="mutation bug: Activity's text for db.restore-checked names {receipts} and {secrets},"
-    " which ui/activity.render doesn't fill, so rendering the entry raises KeyError",
+    " which ui/activity.render doesn't fill, so rendering the entry raises KeyError (GH #832)",
 )
 def test_a_restores_check_reads_in_activity_as_how_many_receipts_and_secrets_dont_open(server):
     """S15.6.8: the entry's text says how many receipts and secrets don't open."""
