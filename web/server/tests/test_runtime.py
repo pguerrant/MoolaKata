@@ -819,3 +819,132 @@ def test_the_unlock_hands_the_locked_screens_progress_to_the_store_it_opens(
     finally:
         server.tasks.stop()
         server.db.dispose()
+
+
+def _host_entries(server, *kinds):
+    """The entries of these kinds an admin sees in Activity, through their own scoped session
+    (so its access view decides): kind, by whom, via, and the text the list shows."""
+    from moolakata.store.entities.core import Activity
+    from moolakata.store.entities.users import User
+    from moolakata.ui.activity import render
+
+    with server.db.read(unscoped="test") as s:
+        admin = s.query(User).one().id
+    with server.db.read(user=admin) as s:
+        rows = s.query(Activity).filter(Activity.kind.in_(kinds)).order_by(Activity.kind)
+        return [(a.kind, a.actorId, a.via, render(a, {})) for a in rows]
+
+
+def test_what_a_host_command_did_is_in_activity_on_the_host_for_the_admins(server):
+    """S15.4.7, S15.7.4: what a one-off command on the host did reaches Activity from its
+    queue: done by no one, shown as on the host, for the admins, its text naming what it did.
+    The kinds taken are returned (a phrase checked on the host reruns the alerts), and a queue
+    taken is gone."""
+    maintenance.queue_host_event(server.config, "db.backup", {"name": "moolakata-20261204.db"})
+    maintenance.queue_host_event(server.config, "key.unlock-refused", {})
+    assert runtime.take_host_events(server) == {"db.backup", "key.unlock-refused"}
+    assert _host_entries(server, "db.backup", "key.unlock-refused") == [
+        ("db.backup", None, "host", "A backup was made on the host (moolakata-20261204.db)"),
+        ("key.unlock-refused", None, "host", "An unlock from the host was refused"),
+    ]
+    assert runtime.take_host_events(server) == set()
+
+
+def test_a_queued_line_naming_no_kind_still_reaches_activity_as_the_hosts(server):
+    """A line in the host's queue that names no kind (one written by hand: every command's
+    names its own) is not lost: it is in Activity as the host's, of the kind `host`."""
+    import json
+
+    (server.config.data_dir / maintenance.HOST_EVENTS).write_text(
+        json.dumps({"at": "2026-12-01T09:30:00+00:00", "detail": {}}) + "\n"
+    )
+    runtime.take_host_events(server)
+    assert _host_entries(server, "host") == [("host", None, "host", "The host: host")]
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="mutation bug: a host command's Activity entry is dated when the server took it, "
+    "not when the host ran it",
+)
+def test_a_host_commands_entry_is_dated_when_the_host_ran_it(server, monkeypatch):
+    """S15.7.4: Activity records when a command run on the host happened; one run while the
+    server was down is recorded at the next unlock, still at its own time."""
+    import datetime as dt
+
+    from moolakata import clock
+    from moolakata.store.entities.core import Activity
+
+    ran = dt.datetime(2026, 12, 1, 9, 30, tzinfo=dt.UTC)
+    monkeypatch.setattr(clock, "_fixed", ran)
+    maintenance.queue_host_event(server.config, "db.backup", {"name": "moolakata-20261201.db"})
+    monkeypatch.setattr(clock, "_fixed", ran + dt.timedelta(days=2))
+    runtime.take_host_events(server)
+    with server.db.read(unscoped="test") as s:
+        at = s.query(Activity).filter_by(kind="db.backup").one().at
+    assert at.replace(tzinfo=at.tzinfo or dt.UTC) == ran
+
+
+def _stand_in_the_open(monkeypatch, seen):
+    """The store's opening (`build`) and its serving (`_serve`) stood in, each recording what
+    it was given: both are tested on their own, and a real unlock opens the database under
+    its key derivation and starts every task and the receipt reader."""
+    import asyncio
+
+    monkeypatch.setattr(runtime, "build", lambda server, key: seen.append(("build", key)))
+
+    async def serve(server, seed):
+        here = asyncio.current_task()
+        seen.append(("serve", seed, type(server.reencrypting), server.unlock_error))
+        seen.append(("held", server.background == {here}))
+
+    monkeypatch.setattr(runtime, "_serve", serve)
+
+
+def test_an_unlock_with_a_reencryption_pending_runs_it_held_by_the_server_and_waits_for_it(
+    config, monkeypatch
+):
+    """S15.7.2: with a re-encryption pending, the phrase is checked and the store opens in a run
+    of its own, the seed asked for passed on: the locked screen follows its progress, an
+    earlier failure's words cleared; the server holds the run while it lasts and lets it go
+    once it ends; and an unlock that waits (the default, dev mode's at start) returns only once
+    it has ended."""
+    import asyncio
+
+    from moolakata.store import reencrypt
+
+    monkeypatch.setattr(reencrypt, "pending", lambda config: True)
+    monkeypatch.setattr(reencrypt, "check_phrase", lambda config, key: None)
+    seen = []
+    _stand_in_the_open(monkeypatch, seen)
+    server = Server(config=config)
+    server.unlock_error = "OSError"  # the last try's
+
+    async def unlock():
+        await runtime.unlock(server, b"key", seed=True)
+        ended = (list(seen), server.reencrypting)
+        await asyncio.sleep(0)  # the run's own callbacks
+        return ended, set(server.background)
+
+    assert asyncio.run(unlock()) == (
+        (
+            [("build", b"key"), ("serve", True, reencrypt.Progress, None), ("held", True)],
+            None,
+        ),
+        set(),
+    )
+
+
+@pytest.mark.parametrize(("asked", "seed"), [({"seed": True}, True), ({}, False)])
+def test_an_unlock_seeds_the_sample_household_only_when_asked(config, monkeypatch, asked, seed):
+    """S17.7: dev mode's `--seed` seeds the sample household at the unlock; an unlock not
+    asking (the unlock page's, the welcome's) seeds nothing."""
+    import asyncio
+
+    from moolakata.store import reencrypt
+
+    monkeypatch.setattr(reencrypt, "pending", lambda config: False)
+    seen = []
+    _stand_in_the_open(monkeypatch, seen)
+    asyncio.run(runtime.unlock(Server(config=config), b"key", **asked))
+    assert seen[:2] == [("build", b"key"), ("serve", seed, type(None), None)]
