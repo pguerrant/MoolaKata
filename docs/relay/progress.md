@@ -261,3 +261,21 @@ Doubts:
 - `x_take__mutmut_39` (`unscoped=None` on the out-of-sequence write) is killed, not "unread text": `Link` is guarded, so a session naming neither user nor reason is refused (`scoping.Unscoped`) at `s.get(Link, …)`. Only the reason's absence matters; its words are not pinned.
 - `x_take__mutmut_176` is killed by pinning "?" as the kind of an item that came with none. The protocol allows an absent field and `take` keeps the registry before the copy's `_shape` (which refuses an item with no kind) ever sees it, so "?" is what the main database holds and shows; if the owner would rather such an item were refused at `take`, the test changes with that.
 - The data commit's message lacks the `H1.29 (#644), lane 19 batch 29` and `Co-Authored-By` lines: I committed it without them, then by slip ran a no-change `git commit --amend --no-edit` (before any push). I did not amend again to fix the message, as the brief forbids amending; the commit was pushed as it stands. The progress commit carries both lines.
+
+## Batch 30
+
+Files: `web/server/tests/test_link_receive.py` (added: `_paused` (a paused link's change signed by the peer: sequence, time and what it holds, no `items` or `full`), `_viewers`, `_name`, `_pulls`; `test_an_item_sent_with_no_owner_is_kept_as_unknown_and_said_to_be_someones` (§4.2, S11.8: no `ownerName` and one of spaces alone kept as "?", Activity's shares "someone's account"), `test_a_paused_links_change_removes_and_narrows_its_own_links_items_alone` (S11.4, through `take(..., registry_only=True)`: a removal and a narrowing taken on their link, another link's items of the same ids untouched, a narrowing naming no one the item names and an item naming no one (empty `viewers` text, hand-made, notes 22) left and not counted, `gotSeq` unmoved, the whole `link.pulled` line (no actor, about the link, for admins, `{"count": 2, "shares": []}`), and the same change sent again changing nothing and saying nothing), `test_a_paused_links_change_with_removals_and_no_narrowings_is_taken` (§4.3.6: no `narrowed` key)). Stubs: the clock fixed; no call goes out (no copy key, so nothing is enqueued). Links, items and activity are real.
+
+Counts (25): killed 24, standing 0, queued 1, bug 0, still left 0.
+
+Queued:
+
+- `moolakata.links.receive.x__take_removals__mutmut_53` (line 184, `rows.append(row)` → `rows.append(None)`): equivalent: `rows` is read only for its truth and its length (whether to record and enqueue, and the count), both the same with None in place of the narrowed row.
+
+Proof: `pguerrant/MoolaKata:47453250543`, killed 24, survived 1 (exactly the 1 queued), in about 55 minutes.
+
+Doubts:
+
+- I tried each change first on a scratch copy of `src/moolakata` (notes item 1) and deleted the copy afterwards. Exactly the 1 queued change survived.
+- `x__take_removals__mutmut_47` (`row.viewers or "[]"` → `or "XX[]XX"`) is killed by an item whose `viewers` text is empty, made by hand: the column is NOT NULL with `'[]'` as its default and every writer stores `json.dumps` of a list, so no real row has it. I counted it killed as a second guard (notes 22) rather than queuing `shape:`; if the owner would rather drop the fallback, the item and its line in the test go with it.
+- Note 25: `links/receive.py` is the same at 849031dd and MojoKata main, so nothing in the batch is stale.
