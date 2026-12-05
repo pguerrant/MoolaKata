@@ -298,3 +298,22 @@ Doubts:
 - `shares_of` is tested directly (notes 2) for the sent side; its caller is `manage._served`, which only records its result as Activity's `link.served` detail. The taken side is also pinned through `take` by batch 30's test.
 - If the owner would rather the 20-share bound were a rule (S11.8 naming it), `_mutmut_21` becomes a test of a change with 21 items.
 - Note 25: `links/receive.py` is the same at 849031dd and MojoKata main, so nothing in the batch is stale.
+
+## Batch 32
+
+Files: `web/server/tests/test_link_receive.py` (added: `Stop` (a `BaseException`, as a shutdown), `_receipts`, `_peer_files` (the peer's receipts at `client.iter_file`, each id signed or failing after its first piece, the calls recorded with their pins), `_files`; `test_receipts_are_fetched_over_the_pinned_certificate_and_a_failed_one_leaves_nothing` (S11.9.6: the pinned and announced certificate keys; a `LinkError` partway and an `OSError()` with no words: no file or `.tmp` left, reasons the error's words and `"OSError"`; the fetched one kept as it came under a hex name, its length not pinned), `test_no_receipt_is_fetched_for_a_copy_without_its_access_key` (and none for an empty list), `test_a_fetch_interrupted_leaves_no_file_and_raises_what_interrupted_it` (S11.9.6.6, before the file was opened and while writing), `test_receipts_not_yet_arrived_are_asked_again_the_longest_waiting_first_a_few_at_a_time` (S11.4: `MISSING_PER_EXCHANGE` patched to 3, so the bound is tested without pinning 20; rows added in neither missed nor id order; one tried, one fetched and waiting to be placed, another link's older row all left; a failure a try more with its newest reason), `test_with_no_receipt_left_to_ask_for_those_fetched_are_placed_in_the_open_copy` (a real copy made and unlocked through `server.copies`, its `File` row named and typed, the `LinkFile` row gone, 0 returned)). The top imports now take `copy` and `re`; batch 31's forget test drops its local `copy` import. Stubs: only the receipt fetch at `client.iter_file` (the network's edge); links, receipts' rows, the copy and its folder are real.
+
+Counts (36): killed 31, standing 0, queued 5, bug 0, still left 0.
+
+Queued:
+
+- `moolakata.links.receive.x_fetch_files__mutmut_30`, `moolakata.links.receive.x_fetch_files__mutmut_31` (line 261, `token_hex(12)` → `token_hex(None)` / `token_hex(13)`): mark: the 12 random bytes of a receipt's file name; S11.9.1 says only "random", so the length is a tuning value (notes 14), as lane 18 queued `copy.new_name`'s.
+- `moolakata.links.receive.x_fetch_files__mutmut_71`, `moolakata.links.receive.x_fetch_files__mutmut_76`, `moolakata.links.receive.x_fetch_files__mutmut_77` (line 271, `getattr(e, "message", None)` → `getattr(None, ...)` / `"XXmessageXX"` / `"MESSAGE"`): equivalent: of what the branch catches, `LinkError` is made with `super().__init__(message)` and never has its `message` set again, so `str(e)` is its message; `ChangeError` and `OSError` have no `message`. Every reason is the same either way; `str(e) or type(e).__name__` alone would do (remove: the `getattr`, if the owner prefers).
+
+Proof: `pguerrant/MoolaKata:47466779835`, killed 31, survived 5 (exactly the 5 queued), in about 47 minutes.
+
+Doubts:
+
+- Tried every change first on a scratch copy of `src/moolakata` (notes 1; the unchanged copy passed), deleted afterwards: the same 31 killed and 5 survived.
+- `_mutmut_84` and `_mutmut_89` (`missing_ok` on the `.tmp` unlink after an interruption) differ only when nothing has been opened yet, so the "before writing" case uses a stand-in that raises at the call, not a generator. The real `client.iter_file` is a generator, so it can only get there through an interruption between the call and the file's open. If the owner reads that as a shape nothing makes, those two become `equivalent:`.
+- Note 25: `links/receive.py` is the same at 849031dd and MojoKata main, so nothing in the batch is stale.
