@@ -315,3 +315,26 @@ Proof: `pguerrant/MoolaKata:47476338123` (success): killed 15, survived 2. Every
 
 Doubts:
 1. The restart changes that send nothing, or send it wrong (7, 9 to 11), fail only once the test's 10-second bound runs out, so each takes about 10 s to fail; on the unchanged code the test takes 0.05 s.
+
+## Batch 50
+
+Files: `web/server/tests/test_runtime.py`.
+
+Counts (29): killed 26, standing 0, queued 3, bug 0, still left 0.
+
+Killed: check_restored 10, 11 (S15.6.8, S14.10.5: only live receipts with a file are checked: a deleted receipt and one whose file was pruned, neither with a file, aren't reported), 19, 20 (a receipt that opens under the restored receipts key, by its own file id, isn't reported), 38, 39 (nor a secret that opens under the restored secrets key), 58 to 62, 72 to 75 (Settings › Key storage's report carries the restore's time and the receipts it set aside, read back whole), 95, 96, 88, 93, 97 (the check is in Activity as `db.restore-checked`, by no one, for the admins), 89, 94, 98 to 101 (with the counts of receipts and secrets that don't open, the two its text names). Records built through the test server's store (receipts, a receipt file written under the restored key, secrets sealed through the secrets repo); no stand-ins. Each change was tried first on a scratch copy of runtime.py (notes 1, 30: an absolute PYTHONPATH, the unchanged copy passing and a broken one failing), giving the same split. runtime.py is the same at 849031dd and MojoKata main 242f5840 (notes 25).
+
+Queued:
+- `moolakata.runtime.x_check_restored__mutmut_102`: remove: the Activity entry's `setAside` count is read by nothing (its text, `ui/activity.py`'s `db.restore-checked`, names only receipts and secrets; Settings › Key storage reads the set-aside names from the report file): the owner may want it named in the text instead.
+- `moolakata.runtime.x_check_restored__mutmut_103`: remove: as check_restored 102.
+- `moolakata.runtime.x_check_restored__mutmut_104`: remove: as check_restored 102.
+
+Also (not counted: no survivor of this batch is its code, which is in `ui/activity.py`): bug: Activity's text for `db.restore-checked` ("After the restore: {receipts} receipts and {secrets} secrets don't open") names two fields `ui/activity.render` never fills, so rendering the entry raises `KeyError: 'receipts'`: the admins' Activity list fails (a 500) on any page holding it. Test: `test_runtime.py::test_a_restores_check_reads_in_activity_as_how_many_receipts_and_secrets_dont_open` (xfail, strict). Killing 98 to 101 rests on the direct look at the entry's detail, which is what that text is meant to read.
+
+Also: batch 49's restart test's bound is 2 s, not 10 (the coordinator's word on batch 49's doubt): a change that sends nothing now fails in 2 s; the unchanged run still takes 0.05 s.
+
+Proof: `pguerrant/MoolaKata:47479924703` (success): killed 26, survived 3. Every change counted killed shows killed; the 3 survived are the queued ones.
+
+Doubts:
+1. The Activity bug sits in `ui/activity.py` (another lane's module), but its test is in `test_runtime.py`, beside the check that writes the entry; the fix (render filling `receipts` and `secrets` from the detail) may want it moved with it. The xfail expects "0 receipts and 0 secrets", the template's own wording; "1 receipts" would read badly, which the fix may also want to settle.
+2. 102 to 104 are queued `remove:` rather than killed by pinning the whole detail: no reader of the set-aside count exists; if the owner wants the text to name it, they become killable once it does.
