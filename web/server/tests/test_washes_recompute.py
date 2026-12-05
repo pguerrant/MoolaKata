@@ -14,7 +14,7 @@ from test_people import me, relate
 from test_positions import trade
 
 from moolakata import clock, ids, washes
-from moolakata.store.entities.accounts import Account, Transaction, WashSale
+from moolakata.store.entities.accounts import Account, Lot, Transaction, WashSale
 
 T0 = dt.datetime(2026, 10, 13, 12, tzinfo=dt.UTC)
 
@@ -215,3 +215,172 @@ def test_a_deferred_loss_follows_its_shares_moved_in_kind_to_another_account(ser
     assert [r["realized"] for r in v["closed"] if r["symbol"] == "AAPL"] == ["0.00", "0.00"]
     [held] = [r for r in v["open"] if r["symbol"] == "AAPL"]
     assert held["cost"] == "2100.00"
+
+
+def _trade(c, account_id: str, day: str, kind: str, qty: str, price: str, symbol="AAPL") -> str:
+    """A trade saved through the API; its transaction's id."""
+    amount = D(qty) * D(price)
+    return add(c, account_id, f"{-amount if kind == 'buy' else amount:.2f}", day, kind=kind,
+               symbol=symbol, quantity=qty, price=price)["id"]  # fmt: skip
+
+
+def test_shares_the_sale_sold_never_replace_it_and_what_is_left_of_their_buy_does(server, frozen):
+    """S3.8.2: a sale of 15 takes the 10 bought long ago at $200 and 5 of the 10 bought a week
+    before at $150; the 5 still held of that buy replace 5 of the older lot's shares, 5/10 of
+    its $600 loss, and nothing replaces the newer lot's own $50 loss."""
+    make_user(server, "jane")
+    jane = sign_in(server, "jane")
+    a = new_account(jane, name="Brokerage", type="brokerage")["id"]
+    _trade(jane, a, "2025-03-01", "buy", "10", "200")
+    week = _trade(jane, a, "2026-05-25", "buy", "10", "150")
+    sale = _trade(jane, a, "2026-06-01", "sell", "15", "140")
+    assert rows(server, user_id(jane)) == [(sale, week, D(5), D("300.00"))]
+
+
+def test_a_buy_whose_shares_the_sale_sold_in_two_parts_replaces_none_of_it(server, frozen):
+    """S3.8.2, S3.8.3: a buy a week before an earlier loss replaces 4 of its shares, split into
+    their own lot; a later sale of all that buy's shares, both parts, and of what is left of the
+    oldest lot leaves nothing of it to replace that sale: the buy after it does, nearest first,
+    the oldest lot's 6 shares ($360 of loss) and then 4 of the 6 of the buy's rest ($40 of its
+    $60); the replacing part's own loss, $40 at the sale's price and the $200 it took, stays."""
+    make_user(server, "jane")
+    jane = sign_in(server, "jane")
+    a = new_account(jane, name="Brokerage", type="brokerage")["id"]
+    _trade(jane, a, "2025-03-01", "buy", "10", "200")
+    first = _trade(jane, a, "2026-05-20", "sell", "4", "150")
+    week = _trade(jane, a, "2026-05-25", "buy", "10", "150")
+    then = _trade(jane, a, "2026-06-01", "sell", "16", "140")
+    after = _trade(jane, a, "2026-06-10", "buy", "10", "150")
+    assert rows(server, user_id(jane)) == sorted(
+        [
+            (first, week, D(4), D("200.00")),
+            (then, after, D(6), D("360.00")),
+            (then, after, D(4), D("40.00")),
+        ]
+    )
+
+
+def test_another_buy_on_the_day_the_sold_lot_was_bought_replaces_it(server, frozen):
+    """S3.8.2: only the shares bought in the lot that was sold are never its replacement: a
+    second buy of 5 the same day, in the same account, replaces 5 of the 10 sold, $250 of the
+    $500 loss. The account takes the highest cost first, so the sale takes the $200 lot."""
+    make_user(server, "jane")
+    jane = sign_in(server, "jane")
+    a = new_account(jane, name="Brokerage", type="brokerage", lotMethod="hifo")["id"]
+    _trade(jane, a, "2026-05-20", "buy", "10", "200")
+    same_day = _trade(jane, a, "2026-05-20", "buy", "5", "190")
+    sale = _trade(jane, a, "2026-06-01", "sell", "10", "150")
+    assert rows(server, user_id(jane)) == [(sale, same_day, D(5), D("250.00"))]
+
+
+def test_shares_moved_in_and_sold_at_a_loss_with_none_bought_are_no_wash_sale(server, frozen):
+    """S3.8.1: a loss on shares moved in from elsewhere (S2.2), with none of them bought or
+    reinvested in the household, has no replacement: the sale is saved and nothing is stored."""
+    make_user(server, "jane")
+    jane = sign_in(server, "jane")
+    a = new_account(jane, name="Brokerage", type="brokerage")["id"]
+    moved = [{"acquiredOn": "2024-03-04", "quantity": "10", "costBasis": "2000"}]
+    add(jane, a, "0.00", "2026-05-01", kind="transfer-in", symbol="KO", quantity="10",
+        transferLots=moved)  # fmt: skip
+    _trade(jane, a, "2026-06-01", "sell", "10", "150", "KO")
+    assert rows(server, user_id(jane)) == []
+
+
+def test_one_share_bought_back_on_the_thirtieth_day_after_is_a_wash_sale(server, frozen):
+    """S3.8.1: within 30 days either side, the 30th included: one share sold at a $50 loss on
+    June 1 and one bought on July 1 disallow all $50; one bought 31 days before replaces
+    nothing."""
+    make_user(server, "jane")
+    jane = sign_in(server, "jane")
+    a = new_account(jane, name="Brokerage", type="brokerage")["id"]
+    _trade(jane, a, "2025-03-01", "buy", "1", "200")
+    _trade(jane, a, "2026-05-01", "buy", "1", "210")
+    sale = _trade(jane, a, "2026-06-01", "sell", "1", "150")
+    back = _trade(jane, a, "2026-07-01", "buy", "1", "155")
+    assert rows(server, user_id(jane)) == [(sale, back, D(1), D("50.00"))]
+
+
+def _two_losses(server) -> tuple:
+    """Jane's two $500 losses, May 20 and June 1, and two buy backs: May 28's nearer both."""
+    make_user(server, "jane")
+    jane = sign_in(server, "jane")
+    a = new_account(jane, name="Brokerage", type="brokerage")["id"]
+    _trade(jane, a, "2025-03-01", "buy", "20", "200")
+    may = _trade(jane, a, "2026-05-20", "sell", "10", "150")
+    near = _trade(jane, a, "2026-05-28", "buy", "10", "155")
+    june = _trade(jane, a, "2026-06-01", "sell", "10", "150")
+    later = _trade(jane, a, "2026-06-15", "buy", "10", "155")
+    return jane, a, (may, near, june, later)
+
+
+def test_a_buy_another_loss_used_up_leaves_the_next_nearest_to_replace(server, frozen):
+    """S3.8.2: each replacement share counts against one sale only, the sales in the order
+    made: May 28's buy replaces May 20's loss, so June 1's is replaced by June 15's."""
+    jane, _, (may, near, june, later) = _two_losses(server)
+    assert rows(server, user_id(jane)) == sorted(
+        [(may, near, D(10), D("500.00")), (june, later, D(10), D("500.00"))]
+    )
+
+
+def test_an_accounts_wash_sales_between_two_days_are_those_of_its_sales_on_them(server, frozen):
+    """S8.4: a tax book's wash sales are those of the sales from its first day to its last,
+    both included."""
+    _, a, (may, _, june, _) = _two_losses(server)
+    with server.db.read(unscoped="test: the wash sales read") as s:
+
+        def sales(first: dt.date, last: dt.date) -> list[str]:
+            return [w.saleId for w in washes.for_accounts(s, {a}, first, last)]
+
+        assert sales(dt.date(2026, 5, 20), dt.date(2026, 5, 20)) == [may]
+        assert sales(dt.date(2026, 6, 1), dt.date(2026, 6, 1)) == [june]
+        assert sales(dt.date(2026, 5, 21), dt.date(2026, 5, 31)) == []
+
+
+def test_a_former_spouses_buy_nearer_the_sale_leaves_the_sellers_own_to_replace_it(server):
+    """S3.8, S10.10.4: a spouse's buy counts only while married on the day of the sale: John's
+    buy two days after Jane's loss, after their marriage ended, replaces none of it, and her own
+    nine days after replaces it all."""
+    clock.fix(T0)
+    try:
+        make_user(server, "jane")
+        make_user(server, "john", sex="male")
+        jane, john = sign_in(server, "jane"), sign_in(server, "john")
+        relate(jane, me(jane), me(john), "spouse", fromDate="2009-06-14", toDate="2026-05-01")
+        hers = new_account(jane, name="Hers", type="brokerage")["id"]
+        his = new_account(john, name="His", type="brokerage")["id"]
+        _trade(jane, hers, "2025-03-01", "buy", "10", "200")
+        sale = _trade(jane, hers, "2026-06-01", "sell", "10", "150")
+        _trade(john, his, "2026-06-03", "buy", "10", "152")
+        back = _trade(jane, hers, "2026-06-10", "buy", "10", "155")
+        assert rows(server, user_id(jane)) == [(sale, back, D(10), D("500.00"))]
+        assert rows(server, user_id(john)) == []
+    finally:
+        clock.fix(None)
+
+
+def test_the_rest_of_the_sold_lots_own_buy_never_replaces_it_a_later_buy_does(server, frozen):
+    """S3.8.2: 4 of 10 shares bought May 25 sold June 1 at a $200 loss: the 6 left of that buy,
+    nearer the sale, are the sold lot's and never its replacement; June 10's 4 are."""
+    make_user(server, "jane")
+    jane = sign_in(server, "jane")
+    a = new_account(jane, name="Brokerage", type="brokerage")["id"]
+    _trade(jane, a, "2026-05-25", "buy", "10", "200")
+    sale = _trade(jane, a, "2026-06-01", "sell", "4", "150")
+    back = _trade(jane, a, "2026-06-10", "buy", "4", "155")
+    assert rows(server, user_id(jane)) == [(sale, back, D(4), D("200.00"))]
+
+
+def test_shares_sold_from_a_buy_without_a_lot_are_that_buy_never_its_replacement(server, frozen):
+    """S3.8.2: shares of a buy with no lot of its own (a hand-made row: every trade saved makes
+    its lots) are the lot the sale sold, known by the day and account they were bought in: that
+    buy, nearer the sale, never replaces it; June 10's buy back does."""
+    make_user(server, "jane")
+    jane = sign_in(server, "jane")
+    a = new_account(jane, name="Brokerage", type="brokerage")["id"]
+    lotless = _trade(jane, a, "2026-05-25", "buy", "10", "200")
+    with server.db.tx(unscoped="test: the buy's lot taken away") as s:
+        for lot in s.scalars(select(Lot).where(Lot.transactionId == lotless)):
+            s.delete(lot)
+    sale = _trade(jane, a, "2026-06-01", "sell", "10", "150")
+    back = _trade(jane, a, "2026-06-10", "buy", "10", "155")
+    assert rows(server, user_id(jane)) == [(sale, back, D(10), D("500.00"))]
