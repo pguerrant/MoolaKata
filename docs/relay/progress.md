@@ -475,3 +475,5 @@ Doubts:
 - `_zone` 1's test changes the zone library's search path for its own duration (process-wide,
   restored in `finally`, the `Etc/UTC` cache entry cleared both sides); safe under xdist's
   process workers, but it would not be beside threads.
+
+Filed: `zone_from` 30 is MojoKata/MoolaKata#821 (the xfail reason cites it).

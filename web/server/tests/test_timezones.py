@@ -143,7 +143,7 @@ def test_data_that_is_no_zone_file_keeps_no_offsets():
 @pytest.mark.xfail(
     strict=True,
     reason="mutation bug: a link's zone name is read after the first `zoneinfo/` in its target, "
-    "not the last, so tzdata under a folder named zoneinfo names nothing",
+    "not the last, so tzdata under a folder named zoneinfo names nothing (#821)",
 )
 def test_a_links_name_is_what_follows_the_last_zoneinfo_folder(tmp_path):
     """S14.9.2: a link's name is the zone its target is in the tzdata folder: a tzdata tree
