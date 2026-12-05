@@ -317,3 +317,30 @@ Doubts:
 - Tried every change first on a scratch copy of `src/moolakata` (notes 1; the unchanged copy passed), deleted afterwards: the same 31 killed and 5 survived.
 - `_mutmut_84` and `_mutmut_89` (`missing_ok` on the `.tmp` unlink after an interruption) differ only when nothing has been opened yet, so the "before writing" case uses a stand-in that raises at the call, not a generator. The real `client.iter_file` is a generator, so it can only get there through an interruption between the call and the file's open. If the owner reads that as a shape nothing makes, those two become `equivalent:`.
 - Note 25: `links/receive.py` is the same at 849031dd and MojoKata main, so nothing in the batch is stale.
+
+## Batch 33
+
+Files: `web/server/tests/test_link_receive.py` (added: `_opened` (the link's copy made and unlocked through `server.copies`, with receipt records in it), `_copy_names`, `_fetched`; `test_a_receipt_fetched_is_placed_in_its_own_record_of_the_open_copy_alone` (S11.9.5.2: only the record waiting for that receipt takes its name, one already holding a file keeps it, another record still waiting stays "", another link's fetched row of an id the copy waits for is neither placed nor touched, the count 1; S11.9.4: `Copies.clock` stood in for, and the copy's `used` unmoved, since placing is no use by a person), `test_nothing_is_placed_while_the_copy_is_locked_or_no_receipt_has_been_fetched` (0 both ways, the locked link's row still waiting), `test_a_receipt_delivered_with_its_change_is_kept_sealed_in_the_copys_receipts_folder` (S11.9.1's `receipts/<random-id>.mkr`: hex name and `.mkr`, a new name each, the bytes as they came; the name's length not pinned)), `web/server/tests/test_link_routes.py` (new, for `routes.link_in`, called directly with a `signing.Caller` (notes 2): `test_a_call_is_found_by_the_callers_own_live_link_and_counts_against_it` (another peer's link added first, the caller's own put-aside link added before its live one), `test_a_caller_with_no_live_link_here_is_refused_as_not_linked` (a stranger, and a peer whose only link was put aside: code `not-linked`, no retry, a non-empty message, its words not pinned), `test_a_call_the_links_state_doesnt_allow_is_refused_naming_the_state` (every call of link-protocol.md against every state: found, or `link-<state>`)). Stubs: only `Copies.clock` (a monotonic clock); links, waiting rows, the copy and its folder are real.
+
+Counts (34): killed 28, standing 0, queued 6, bug 0, still left 0.
+
+Queued:
+
+- `moolakata.links.receive.x_place_arrived__mutmut_3` (line 324, `for_person=None`): equivalent: `Copies.get` reads `for_person` only for truth (`o is not None and for_person`), so None and False alike leave the copy's last use where it was.
+- `moolakata.links.receive.x_keep_delivered__mutmut_12`, `moolakata.links.receive.x_keep_delivered__mutmut_13` (line 368, `token_hex(12)` → `token_hex(None)` / `token_hex(13)`): mark: the 12 random bytes of a delivered receipt's file name; S11.9.1 says only `<random-id>`, a tuning value (notes 14), as batch 32 queued `fetch_files`'s.
+- `moolakata.links.routes.x_link_in__mutmut_22`, `moolakata.links.routes.x_link_in__mutmut_23`, `moolakata.links.routes.x_link_in__mutmut_24` (line 52, the words of "This server has no link with yours."): equivalent: unread text: link-protocol.md §7 says a refusal's `message` is for the caller's log, and the caller tells its admins by the code, in its own words; the code `not-linked` is pinned.
+
+Also queued, though killed (notes item 3):
+
+- `moolakata.links.receive.x_place_arrived__mutmut_8`, `moolakata.links.receive.x_place_arrived__mutmut_22` (lines 326 and 334, `return 0` → `return 1`): remove: no caller reads `place_arrived`'s count (`fetch_missing` and `changes`' inbox apply call it for its effect alone), so the function could return nothing; killed by pinning 0 placed while the copy is locked and with none fetched.
+
+Proof: `pguerrant/MoolaKata:47471947060`, killed 28, survived 6 (exactly the 6 queued), in about 49 minutes.
+
+Doubts:
+
+- I tried each change first on a scratch copy of `src/moolakata` (notes items 1 and 30: an absolute PYTHONPATH; the unchanged copy passed and a deliberately broken one failed) and deleted the copy afterwards. Exactly the 6 queued changes survived.
+- `x_link_in__mutmut_17` (the message None) is killed by the refusal carrying a non-empty text message (link-protocol.md §7: a refusal is `{code, message}`), not by its words.
+- `x_place_arrived__mutmut_5` and `_6` (`for_person` true) are killed by S11.9.4's "locks after an hour unused" read as unused by a person: placing a receipt in the background must not keep a copy open. If the owner reads it otherwise, they become `equivalent:`.
+- `x_place_arrived__mutmut_41` (a record holding a file overwritten) is killed by a record that already has its file and a fetched row for it. The code then leaves that fetched row waiting (it is never placed, so never removed), and its sealed file stays in `receipts/` until the copy's sweep; the test doesn't pin that row either way. Noted for the links area PR, should the owner want such a row dropped.
+- `test_link_routes.py` is new: no file existed for `routes.py` of this lane's own (`test_link_parts.py`'s routes section and `test_links.py` are shared across the links lanes).
+- Note 25: `links/receive.py` and `links/routes.py` are the same at 849031dd and MojoKata main, so nothing in the batch is stale.
