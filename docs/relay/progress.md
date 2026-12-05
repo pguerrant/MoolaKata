@@ -274,3 +274,27 @@ Queued:
 Proof: `pguerrant/MoolaKata:47463618296` (success): killed 6, survived 1. Every change counted killed shows killed; the 1 survived is the queued one.
 
 Doubts: none.
+
+## Batch 48
+
+Files: `web/server/tests/test_runtime.py`.
+
+Counts (188): killed 181, standing 0, queued 7, bug 0, still left 0.
+
+Killed: register_tasks 2, 3 (S13.4: the registered tasks record each run as their last); 33 to 49, 61 to 73, 84 to 96, 115 to 121, 130 to 132, 144 to 161 (the run, schedule and last-run halves), 181 to 193, 202 to 211, 213 to 215, 221 to 234, 241 to 254, 257 to 270, 272 to 287, 300 to 312, 314 to 320, 325, 327 to 329 (each task resumes from its last recorded run, by its own name, on the schedule its requirement names: hourly prune (S13.4), bitcoin reads (S1.6.2) and link pulls (S11.4), the daily certificate look (S13.3), email every five minutes (S16.2), the copies' sweeper every minute (S11.9.4.2), the alerts every 15 minutes (S12.11.2), the host's events within a quarter of an hour (S15.4.7); backups and prices Daily at Settings' times and zone, the quotes Spaced at Settings' interval; options and the daily summaries an `Every` that comes round again after their last run); 13 to 16, 20 to 31 (S14.6, S16.12: a backup of this server's config and store, then the most recent days kept as *Copies kept* says: 4, neither the default 14 nor the least kept 3); 55, 57 (schema.md §4.4.1: the hourly prune removes a one-time token from the instant it expires, one a second later kept); 194, 197 to 200 (S3.6: option expiry runs as the server for today's date, the real `expire_due` called through: a session naming no reason is refused at the Account select); 124 to 128, 153 to 157, 216 to 219, 235 to 239, 255, 281, 282, 289, 323, 324 (each task's body hands its work this server and, where it takes one, the run's context: prices, quotes, bitcoin, the links' announcement then exchange, the sweeper, the alerts, the daily summaries, the host's events); 170, 174 (S16.2: the mail task's SMTP carries its password opened with the server's secrets key and goes through the server's egress guard); 330 to 334 (S16.2: a queued email asks for the mail task at once). Stand-ins: `maintenance.backup` (a real one takes over 2 s of the database's key derivation; the stand-in records its arguments and makes today's folder, `prune` real), and the work of each task in the hand-off test (`pricing.refresh`, `quotes.refresh`, `sync.sync_all`, `manage.announce_certificate`, `manage.exchange_all`, `copies.sweep`, `alerts.evaluate`, `alerts.daily_summaries`, `runtime.take_host_events`), each recording what it was given: the test is of runtime's wiring, and the network ones are outside calls. `options.expire_due` is wrapped and called through. Each change was tried first on a scratch copy of runtime.py (notes 1, 30: absolute PYTHONPATH, the unchanged copy passing and a broken one failing), giving the same split. runtime.py is the same at 849031dd and MojoKata main 242f5840 (notes 25).
+
+Queued:
+- `moolakata.runtime.x_register_tasks__mutmut_6`: equivalent: `settings.get` marks its own statement unscoped ("a setting's value, for the server"), so the backup time's read gives the same in a session naming no reason.
+- `moolakata.runtime.x_register_tasks__mutmut_17`: equivalent: as register_tasks 6, for *Copies kept*.
+- `moolakata.runtime.x_register_tasks__mutmut_97`: equivalent: as register_tasks 6, for the price refresh's time and zone.
+- `moolakata.runtime.x_register_tasks__mutmut_133`: equivalent: as register_tasks 6, for the quotes' interval.
+- `moolakata.runtime.x_register_tasks__mutmut_165`: equivalent: as register_tasks 6, and the SMTP password's `Secret` is seen `server` (no access view), so `smtp_settings` reads the same in a session naming no reason.
+- `moolakata.runtime.x_register_tasks__mutmut_212`: mark: looking for expired options hourly is a tuning value no requirement names (S3.6 says only "the day after"; notes 14).
+- `moolakata.runtime.x_register_tasks__mutmut_326`: mark: looking for due daily summaries every ten minutes is a tuning value no requirement names (S12.11 names only the summary's time; notes 14).
+
+Proof: `pguerrant/MoolaKata:47471357553` (success): killed 181, survived 7. Every change counted killed shows killed; the 7 survived are the queued ones.
+
+Doubts:
+1. The schedule test pins the intervals the requirements name (hourly, daily, five minutes, every minute, 15 minutes, a quarter of an hour) as `Every(n)` exactly; for the host's events "within a quarter of an hour" is read as at most 900 s, so 901 is killed. The two no requirement names (options hourly, summaries every ten minutes) are queued `mark:`, their `Every(None)` changes still killed by asking only that they come round again.
+2. The backup run's `maintenance.backup` is a stand-in (a real backup took 2.4 s here, over the brief's second); `prune` runs for real. The tasks' work in the hand-off test is stood in at each callee, as the file's mail, certificate and host-events tests already do.
+3. register_tasks 2, 3 are killed by calling the registered `Tasks`' private `_record` directly (notes 2): running a task through `tick` would also launch the backups, due at once with no last run.
