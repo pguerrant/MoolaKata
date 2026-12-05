@@ -243,6 +243,33 @@ def wait(page, selector: str, problems: list, **kw) -> None:
         pytest.fail(said)
 
 
+# Playwright sends a routed request on over a connection of its own, kept alive with no idle
+# limit, while the server closes one idle for 5 s (Hypercorn's keep_alive_timeout): a request
+# sent on it as it closes meets a reset ("socket hang up", ECONNRESET) before the server reads
+# it. A client sends such a request again on a new connection, as browsers do; Playwright does
+# only when asked, and only on a reset. A page's own `request` sends on the same connections:
+# each call of it passes max_retries=RESET_RETRIES. (See GH #770)
+RESET_RETRIES = 3
+
+
+def pass_on(route, **kw):
+    """The server's answer to a routed request, as `route.fetch` takes `kw`: every test that
+    passes a request on to the server and changes the answer fetches it here."""
+    return route.fetch(max_retries=RESET_RETRIES, **kw)
+
+
+# The dialog on top: one beneath another is inert.
+TOP_DIALOG = ".dialog-layer:not([inert]) .dialog"
+
+
+def press_in_dialog(page, key: str) -> None:
+    """Press `key` in the dialog on top once it hears keys. A dialog listens for them from an
+    effect Preact runs after drawing it (on a timer after the next frame): a key sent before
+    then is lost, so its mark that it listens (data-ready) is waited for. (See GH #770)"""
+    page.locator(f"{TOP_DIALOG}[data-ready]").wait_for(state="attached")
+    page.keyboard.press(key)
+
+
 def months_back(n: int) -> str:
     """The month `n` months before this one, as 2026-10."""
     today = dt.date.today()
@@ -677,6 +704,7 @@ def signed_in(browser, h: Household, path: str, ready: str):
         h.base + "/ui/api/session",
         data={"login": "admin", "password": PASSWORD},
         headers={"Origin": h.base},
+        max_retries=RESET_RETRIES,
     )
     assert r.ok, r.text()
     page.goto(h.base + path)

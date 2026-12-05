@@ -14,7 +14,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from browser import SERVER_LOG
+from browser import SERVER_LOG, press_in_dialog
 
 from moolakata.dev.settled import SETTLED, TRACK_FETCHES, WAITING
 from moolakata.dev.waits import eventually, idle, until
@@ -241,6 +241,13 @@ def visit(page, path: str) -> None:
         raise AssertionError(f"{path} didn't settle in 60 s, waiting on {waiting}") from None
 
 
+def toast(page, words: str) -> None:
+    """Wait for the toast saying `words`."""
+    from playwright.sync_api import expect
+
+    expect(page.locator(".toast", has_text=words).last).to_be_visible()
+
+
 def pace(page) -> None:
     """Wait while this session is near the API's limit."""
     times = page.api_times
@@ -298,7 +305,7 @@ def open_dialog(page, path: str, button: str, guide: str) -> None:
 
 def close_dialog(page) -> None:
     """Escape; a dialog the sweep changed (a part added to see its guide) asks first."""
-    page.keyboard.press("Escape")
+    press_in_dialog(page, "Escape")
     page.wait_for_function(
         "!document.querySelector('.dialog') || !!document.querySelector('.dialog-ask')"
     )

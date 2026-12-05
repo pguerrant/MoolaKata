@@ -140,7 +140,8 @@ def start(argv: list[str], root: Path = paths.ROOT, gh: Gh | None = None) -> int
     """What a run of the mutate workflow does, as its first job's outputs: `run` (whether any
     job runs), `trial` and `tooling` (the hash). A push runs the trial when the tooling changed;
     a trial by hand runs alone; a `changed` run goes ahead; a full, `rest` or `jobs` run goes
-    ahead only past the gate. A trial keeps its tooling's parts in <scratch>/trial/."""
+    ahead only past the gate, and `--per-job` or `--workers` only with `--changes`. A trial keeps
+    its tooling's parts in <scratch>/trial/."""
     p = argparse.ArgumentParser(prog="python -m moolakata.dev.mutate start")
     p.add_argument("--event", required=True)
     p.add_argument("--before", default="")
@@ -149,8 +150,14 @@ def start(argv: list[str], root: Path = paths.ROOT, gh: Gh | None = None) -> int
     p.add_argument("--jobs", default="")
     p.add_argument("--changed", default="")
     p.add_argument("--changes", default="")
+    p.add_argument("--per-job", type=count)
+    p.add_argument("--workers", type=count)
     p.add_argument("--repo", default=core.REPO)
     args = p.parse_args(argv)
+    # Refused here, before the map and the stats take their runners, not in the plan after them.
+    if (args.per_job, args.workers) != (None, None) and not args.changes:
+        print("refused: per_job and workers are for a changes run only", file=sys.stderr)
+        return 2
     parts = tooling_parts("HEAD", root)
     tool = hashed(parts)
     print(f"tooling {tool}: " + ", ".join(f"{k} {v[:12]}" for k, v in sorted(parts.items())),
@@ -205,10 +212,26 @@ def module_of(name: str, modules: dict[str, int]) -> str | None:
     return next((m for m in (f"{path}.py", f"{path}/__init__.py") if m in modules), None)
 
 
-def changes_jobs(names: list[str]) -> tuple[list[dict], dict[str, list[str]], list[str]]:
+def count(given: str) -> int | None:
+    """A `changes` run's `--per-job` or `--workers`: a whole number of 1 or more, or None when
+    blank (the workflow's input left empty: the config's, or the job's own)."""
+    if not given.strip():
+        return None
+    if not given.strip().isdecimal() or int(given) < 1:
+        raise argparse.ArgumentTypeError(f"{given!r} is not a whole number of 1 or more")
+    return int(given)
+
+
+def changes_jobs(
+    names: list[str], per_job: int | None = None, workers: int | None = None
+) -> tuple[list[dict], dict[str, list[str]], list[str]]:
     """Jobs for the changes named, a module's at a time (its own tests alone, as a lane's
-    `run <module> --only-file` takes them), each of about the config's `changed_per_job`, dealt
-    out so one function's are spread; and the names of no module, which run nothing."""
+    `run <module> --only-file` takes them), each of at most `per_job` (the config's
+    `changed_per_job` when None), dealt out so one function's are spread, and run with
+    `workers` when given; and the names of no module, which run nothing. At one a job, each
+    change runs alone: at one worker with the whole memory (the skill's `alone`), for a change
+    every test reaches, which a worker's share can't hold."""
+    per_job = core.CHANGED_PER_JOB if per_job is None else per_job
     modules = core.project_modules()
     by_area: dict[str, dict[str, list[str]]] = {}
     unknown = []
@@ -223,7 +246,7 @@ def changes_jobs(names: list[str]) -> tuple[list[dict], dict[str, list[str]], li
     for area, mods in sorted(by_area.items()):
         k = 0
         for m, these in sorted(mods.items()):
-            parts = max(1, -(-len(these) // core.CHANGED_PER_JOB))
+            parts = max(1, -(-len(these) // per_job))
             for part in range(parts):
                 k += 1
                 job = f"{core.slug(area)}.n-{k}"
@@ -231,6 +254,8 @@ def changes_jobs(names: list[str]) -> tuple[list[dict], dict[str, list[str]], li
                 jobs.append({"name": job, "area": area, "lines": 0,
                              "size": f"{len(named[job])} changes", "modules": m,
                              "only": f"{job}.txt"})  # fmt: skip
+                if workers is not None:
+                    jobs[-1]["workers"] = workers
     return jobs, named, unknown
 
 
@@ -239,10 +264,12 @@ def changes(argv: list[str]) -> int:
     a name of no module refuses the run, so a slip in typing one doesn't pass for a run."""
     p = argparse.ArgumentParser(prog="python -m moolakata.dev.mutate changes")
     p.add_argument("names", nargs="+", help="mutmut's names of the changes, or globs")
+    p.add_argument("--per-job", type=count, help="changes a job at most; blank: the config's")
+    p.add_argument("--workers", type=count, help="each job's workers; blank: the job's own")
     p.add_argument("--rest-dir", default=str(core.SCRATCH / "rest"))
     args = p.parse_args(argv)
     names = [n for given in args.names for n in given.replace(",", " ").split()]
-    jobs, named, unknown = changes_jobs(names)
+    jobs, named, unknown = changes_jobs(names, args.per_job, args.workers)
     if unknown or not named:
         print(f"refused: no module of {' '.join(unknown) or 'any name given'}", file=sys.stderr)
         return 2

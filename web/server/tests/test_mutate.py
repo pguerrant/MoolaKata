@@ -230,9 +230,13 @@ def test_the_workflows_full_run_splits_its_jobs_by_its_parallel_and_the_trial_sp
     assert step["env"]["CHANGES"] == "${{ inputs.changes }}" and "set -f" in script
     (named,) = [x for x in script.splitlines() if "mutate changes" in x]
     assert "python -m moolakata.dev.mutate changes $CHANGES " in named and "--rest-dir" in named
+    assert '--per-job "$PER_JOB" --workers "$WORKERS"' in named
+    assert step["env"]["PER_JOB"] == "${{ inputs.per_job }}"
+    assert step["env"]["WORKERS"] == "${{ inputs.workers }}"
     assert script.index('-n "$CHANGES"') < script.index('-n "$CHANGED"')
     flow_on = flow[True]["workflow_dispatch"]["inputs"]
     assert flow_on["changes"]["default"] == ""
+    assert flow_on["per_job"]["default"] == flow_on["workers"]["default"] == ""
     assert step["env"]["PARALLEL"] == "${{ inputs.parallel || '14' }}"
     assert "--parallel 2 --least" in step["env"]["TRIAL"]
     (upload,) = [s for s in plan["steps"] if s.get("with", {}).get("name") == "rest"]
@@ -485,6 +489,15 @@ def test_a_full_rest_or_jobs_run_is_gated_and_a_trial_changed_changes_or_push_ru
     for other in (["--rest", "41"], ["--jobs", "core-1"], ["--changed", "abc"]):
         assert start("--event", "workflow_dispatch", "--changes", "a", *other) == (2, {})
         assert "changes runs alone" in capsys.readouterr().err
+    sized = ["--per-job", "1", "--workers", "2"]
+    assert start("--event", "workflow_dispatch", "--changes", "a", *sized) == (0, run)
+    for flag in (["--per-job", "1"], ["--workers", "2"]):
+        assert start("--event", "workflow_dispatch", *flag, gh=passed) == (2, {})
+        assert "per_job and workers are for a changes run only" in capsys.readouterr().err
+        assert start("--event", "workflow_dispatch", "--trial", *flag) == (2, {})
+        capsys.readouterr()
+    blank = ["--per-job", "", "--workers", ""]
+    assert start("--event", "workflow_dispatch", *blank, gh=passed) == (0, run)
     assert start("--event", "push", "--before", tools.first) == (
         0, {"run": "false", "trial": "false", "tooling": tool},
     )  # fmt: skip
@@ -544,6 +557,67 @@ def test_a_changes_run_has_a_job_for_each_module_of_the_changes_it_names(tmp_pat
     assert not again.exists()
 
 
+def test_a_changes_runs_per_job_puts_each_modules_names_in_jobs_of_at_most_that_many(
+    tmp_path, capsys
+):  # fmt: skip
+    """`per_job` splits each module's names into jobs of at most that many, dealt out as the
+    config's are: at 1 each name is a job of its own, which the skill runs alone, at one worker
+    with the whole memory; blank is the config's `changed_per_job`; `workers` goes to every
+    job; anything but a whole number of 1 or more is refused before a job is written."""
+    import argparse
+
+    books = [f"moolakata.taxes.books.x_expected__mutmut_{n}" for n in range(1, 6)]
+    users = ["moolakata.auth.users.x_by_login__mutmut_2", "moolakata.auth.users.x_take__mutmut_8"]
+    made = iter(range(100))
+
+    def plan(*flags: str) -> tuple[list[tuple], dict[str, list[str]], list[dict]]:
+        rest = tmp_path / str(next(made))
+        assert mutate.main(["changes", *books, *users, *flags, "--rest-dir", str(rest)]) == 0
+        jobs = json.loads(capsys.readouterr().out)
+        named = {j["name"]: (rest / j["only"]).read_text().split() for j in jobs}
+        return [(j["name"], j["modules"], j["size"]) for j in jobs], named, jobs
+
+    shape, named, jobs = plan("--per-job", "1")
+    assert shape == [
+        ("auth.n-1", "moolakata/auth/users.py", "1 changes"),
+        ("auth.n-2", "moolakata/auth/users.py", "1 changes"),
+        *((f"taxes.n-{k}", "moolakata/taxes/books.py", "1 changes") for k in range(1, 6)),
+    ]
+    assert sorted(n for these in named.values() for n in these) == sorted(books + users)
+    for job in jobs:
+        args = argparse.Namespace(only=None, only_file=str(tmp_path / "0" / job["only"]),
+                                  workers=4, worker_limit=None, limit=12)  # fmt: skip
+        assert core.alone(args) and core.run_workers(args) == 1, job["name"]
+        assert core.worker_cap(args) == 12 - core.HEADROOM_GB
+        assert "workers" not in job, "the job's own, 4"
+
+    shape, named, _ = plan("--per-job", "2")
+    assert [size for *_, size in shape] == ["2 changes", "2 changes", "2 changes", "1 changes"]
+    assert named["taxes.n-1"] == sorted(books)[0::3]
+
+    many, named, _ = plan("--per-job", "10")
+    assert many == [
+        ("auth.n-1", "moolakata/auth/users.py", "2 changes"),
+        ("taxes.n-1", "moolakata/taxes/books.py", "5 changes"),
+    ]
+    assert plan()[:2] == plan("--per-job", "")[:2] == (many, named), "the config's 100"
+    assert mutate.changes_jobs(books) == mutate.changes_jobs(books, core.CHANGED_PER_JOB)
+    *_, jobs = plan("--per-job", "1", "--workers", "2")
+    assert len(jobs) == 7 and all(j["workers"] == 2 for j in jobs)
+
+    for flag in ("--per-job", "--workers"):
+        for bad in ("0", "-1", "x", "1.5", "²"):
+            never = tmp_path / "never"
+            with pytest.raises(SystemExit) as refused:
+                mutate.main(["changes", *books, flag, bad, "--rest-dir", str(never)])
+            assert refused.value.code == 2 and not never.exists(), (flag, bad)
+            assert "is not a whole number of 1 or more" in capsys.readouterr().err
+            with pytest.raises(SystemExit) as refused:
+                mutate.start(["--event", "workflow_dispatch", "--changes", books[0], flag, bad])
+            assert refused.value.code == 2, (flag, bad)
+            capsys.readouterr()
+
+
 def test_the_trial_runs_on_a_push_to_main_that_changes_the_tooling_and_by_hand_never_on_a_pr():
     """The trial's paths are the tooling `trial_needed` compares; the first job decides, gates,
     and keeps the trial's tooling by name for the gate; nothing else runs without it."""
@@ -570,7 +644,8 @@ def test_the_trial_runs_on_a_push_to_main_that_changes_the_tooling_and_by_hand_n
     for flag, given in [("--event", "github.event_name"), ("--before", "github.event.before"),
                         ("--trial", "inputs.trial"), ("--rest", "inputs.rest"),
                         ("--jobs", "inputs.jobs"), ("--changed", "inputs.changed"),
-                        ("--changes", "inputs.changes")]:  # fmt: skip
+                        ("--changes", "inputs.changes"), ("--per-job", "inputs.per_job"),
+                        ("--workers", "inputs.workers")]:  # fmt: skip
         (env,) = [k for k, v in step["env"].items() if given in v]
         given_as = f"'{flag}'" in step["env"][env] and f" ${env} " in step["run"]
         assert f'{flag} "${env}"' in step["run"] or given_as, flag

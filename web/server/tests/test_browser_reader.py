@@ -7,7 +7,18 @@ import re
 
 import httpx
 import pytest
-from browser import PASSWORD, SAVED_TOAST, client, made, months_back, open_page, signed_in, wait
+from browser import (
+    PASSWORD,
+    RESET_RETRIES,
+    SAVED_TOAST,
+    client,
+    made,
+    months_back,
+    open_page,
+    press_in_dialog,
+    signed_in,
+    wait,
+)
 from edits import change, make, plan529, remove, saved, share
 
 from moolakata.dev.waits import idle
@@ -69,7 +80,7 @@ def signed_in_as_reader(browser, h, path: str, ready: str):
     page, problems = open_page(browser, h.base + "/ui/")
     r = page.request.post(h.base + "/ui/api/session",
                           data={"login": "rita", "password": READER_PW},
-                          headers={"Origin": h.base})  # fmt: skip
+                          headers={"Origin": h.base}, max_retries=RESET_RETRIES)  # fmt: skip
     assert r.ok, r.text()
     page.goto(h.base + path)
     wait(page, ready, problems)
@@ -643,7 +654,7 @@ def test_a_group_and_a_written_email_open_from_their_tools(browser, household, r
     page, problems = signed_in(browser, h, "/ui/users", 'button[aria-label="Edit Household"]')
     page.click('button[aria-label="Edit Household"]')
     wait(page, ".dialog", problems)
-    page.keyboard.press("Escape")
+    press_in_dialog(page, "Escape")
     wait(page, ".dialog", problems, state="detached")
     page.goto(h.base + "/ui/settings/email")
     eye = page.locator('[data-help="written-emails"] .row-tool').first

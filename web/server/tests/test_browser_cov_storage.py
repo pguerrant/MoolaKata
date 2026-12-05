@@ -7,7 +7,8 @@ Remove's answers are stood in for."""
 import contextlib
 
 import pytest
-from devapp import api_items, visit
+from browser import pass_on
+from devapp import api_items, toast, visit
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import expect
 
@@ -44,10 +45,6 @@ def figures(page, **changes) -> None:
             route.fulfill(json=FIGURES | changes)
 
     page.route("**/ui/api/settings/storage", answer)
-
-
-def toast(page, words: str) -> None:
-    expect(page.locator(".toast", has_text=words).last).to_be_visible()
 
 
 def answers(page, url: str, *out: tuple[int, dict]) -> list[dict]:
@@ -151,7 +148,7 @@ def test_a_categorys_period_offers_its_parents(page):
     parent_id = child["parentId"]
 
     def with_parent(route):
-        v = route.fetch().json()
+        v = pass_on(route).json()
         for c in v["items"]:
             if c["id"] == parent_id:
                 c["keepReceiptsYears"] = 7

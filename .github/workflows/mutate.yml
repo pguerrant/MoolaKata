@@ -15,7 +15,10 @@
 # jobs that run only those; `gather` takes the runs together, a later run's job over the earlier
 # one's, and each change's outcome from whichever job finished it. `changed` runs, instead, only
 # the changes on the lines written since a commit: a fix's run (docs/mutation-testing.md);
-# `changes`, only the changes it names (mutmut's names), a module's in a job: a lane's batch.
+# `changes`, only the changes it names (mutmut's names), a module's in jobs of at most `per_job`
+# (the config's changed_per_job when empty) at `workers` each (4 when empty): a lane's batch. At
+# one a job, each change runs alone, at one worker with the runner's whole memory, for a change
+# every test reaches that a worker's share can't hold.
 # The plan's job first collects every test file a job may use in mutants/ (`mutate preflight`),
 # so a test that can't collect there fails the run before any job starts. A runner's checkout is
 # a clean throwaway tree, so each job's mutmut runs in it (GitHub sets CI, the config's
@@ -56,6 +59,12 @@ on:
         default: ""
       changes:
         description: "Instead, only these changes, by mutmut's names (moolakata.taxes.books.x_expected__mutmut_278 ...), a module's in a job"
+        default: ""
+      per_job:
+        description: "With changes, the changes per job at most (1: each alone, at one worker with the whole memory); the config's 100 by default"
+        default: ""
+      workers:
+        description: "With changes, each job's workers; 4 by default"
         default: ""
       trial:
         description: "Instead, the tools' own trial on two small modules (on main, what lets the other runs start)"
@@ -116,12 +125,14 @@ jobs:
           JOBS: ${{ inputs.jobs }}
           CHANGED: ${{ inputs.changed }}
           CHANGES: ${{ inputs.changes }}
+          PER_JOB: ${{ inputs.per_job }}
+          WORKERS: ${{ inputs.workers }}
           GH_TOKEN: ${{ github.token }}
         run: |
           # shellcheck disable=SC2086 # the trial's flag is a word or none
           web/dev.sh uv run --frozen python -m moolakata.dev.mutate start --event "$EVENT" \
             --before "$BEFORE" $TRIAL --rest "$REST" --jobs "$JOBS" --changed "$CHANGED" \
-            --changes "$CHANGES"
+            --changes "$CHANGES" --per-job "$PER_JOB" --workers "$WORKERS"
       - name: the trial's tooling, for the gate
         if: steps.start.outputs.trial == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -258,13 +269,15 @@ jobs:
           REST: ${{ inputs.rest }}
           CHANGED: ${{ inputs.changed }}
           CHANGES: ${{ inputs.changes }}
+          PER_JOB: ${{ inputs.per_job }}
+          WORKERS: ${{ inputs.workers }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -f  # the areas are globs for plan, not for the shell
           # shellcheck disable=SC2086 # the areas, flags, jobs, trial, runs and changes are words
           if [ -n "$CHANGES" ]; then
             jobs=$(web/dev.sh uv run --frozen python -m moolakata.dev.mutate changes $CHANGES \
-              --rest-dir "$GITHUB_WORKSPACE/web/.dev/rest")
+              --per-job "$PER_JOB" --workers "$WORKERS" --rest-dir "$GITHUB_WORKSPACE/web/.dev/rest")
           elif [ -n "$CHANGED" ]; then
             jobs=$(web/dev.sh mutate plan --changed "$CHANGED" --rest-dir "$GITHUB_WORKSPACE/web/.dev/rest")
           elif [ -n "$REST" ]; then
@@ -341,7 +354,7 @@ jobs:
           MODULES: ${{ matrix.modules }}
           ONLY: ${{ matrix.only && format('--only-file {0}/web/.dev/rest/{1}', github.workspace, matrix.only) || '' }}
           # A rest job's workers, as many as its module's memory allows (the config's ci.limit_gb
-          # is this --limit); 4 otherwise, a runner's 4 CPUs.
+          # is this --limit), or a changes run's `workers`; 4 otherwise, a runner's 4 CPUs.
           WORKERS: ${{ matrix.workers || 4 }}
         run: |
           # Out of time (124) keeps what finished, for gather; any other failure fails the job,

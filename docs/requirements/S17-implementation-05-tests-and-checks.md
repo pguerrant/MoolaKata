@@ -23,7 +23,9 @@
    generous: a spurious failure costs far more than a real one that is slow to show, so a wait
    long enough on a busy runner is never cut to save seconds on a quiet one. The tests' only
    waits are `moolakata.dev.waits`: `until` (a page) and `eventually` for a condition, 30 s by
-   default, and `idle`, which takes a time only with `why` it waits for time written out; a
+   default (Playwright's `expect` waits the same, set by the tests' conftest; a key pressed in
+   a dialog as it appears waits, in `browser.press_in_dialog`, for the dialog's `data-ready`,
+   set once it listens for keys), and `idle`, which takes a time only with `why` it waits for time written out; a
    convention test fails on any other sleep in the server's, the ui-kit's or the connector's
    tests, and on an `idle` without its reason. A test that waits for time passing moves an
    injected clock. Code that turns on the shape of
@@ -33,7 +35,12 @@
    The browser app is tested three ways: its modules by `deno test` in `web/ui/tests/`, the
    network stubbed at `fetch`; the ui-kit's pages driven by Playwright (S17.5.13); and the app
    itself against a seeded dev server, Playwright's `page.route` answering for the API where a
-   test needs a state the seed doesn't produce (a 409, an empty list, a refusal). **Golden files**: a fixture portfolio with known
+   test needs a state the seed doesn't produce (a 409, an empty list, a refusal). A request a
+   test passes on to the server and changes the answer of goes through `browser.pass_on`, and
+   one a page sends from its own `request` says `max_retries`: each is sent again on a new
+   connection when the kept-alive one it went out on is closed under it, as a browser does; a
+   convention test fails on a test that sends one otherwise.
+   **Golden files**: a fixture portfolio with known
    8949 rows and TXF output, checked byte for byte. **Receipt reading**: the field parser is
    tested on OCR text, and a set of fixture receipts (phone photos, flatbed scans, text-layer
    PDFs; skewed, faded, rotated) runs through the real RapidOCR worker against expected date,

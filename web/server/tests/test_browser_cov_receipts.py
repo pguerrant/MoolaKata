@@ -7,7 +7,7 @@ import base64
 import json
 
 import pytest
-from browser import signed_in, wait
+from browser import pass_on, press_in_dialog, signed_in, wait
 from edits import drop
 from test_receipts import png
 
@@ -51,7 +51,7 @@ def test_one_file_chosen_is_uploaded_and_opens_its_receipt(browser, household, u
     )
     wait(page, ".dialog", problems)
     page.locator(".toast", has_text="Uploaded 1 receipt").wait_for()
-    page.keyboard.press("Escape")
+    press_in_dialog(page, "Escape")
     wait(page, ".dialog", problems, state="detached")
     page.get_by_role("button", name="Receipt lunch.png").wait_for()
     assert page.locator("#f-receipt-files").input_value() == ""  # the same file can come again
@@ -125,7 +125,7 @@ def test_the_inbox_and_a_search_say_what_they_found(browser, household):
     page.get_by_role("button", name="Receipt Blue Bottle").wait_for()
     page.get_by_role("button", name="Receipt Blue Bottle").click()
     wait(page, ".dialog", problems)
-    page.keyboard.press("Escape")
+    press_in_dialog(page, "Escape")
     wait(page, ".dialog", problems, state="detached")
     assert problems == []
     page.close()
@@ -148,7 +148,7 @@ def test_the_receipts_being_read_are_counted(browser, household):
     h = household
 
     def waiting(route):
-        answer = route.fetch()
+        answer = pass_on(route)
         body = answer.json()
         body["items"][0]["readStatus"] = "waiting"
         route.fulfill(response=answer, body=json.dumps(body))
@@ -168,7 +168,7 @@ def test_no_receipts_at_all_and_an_empty_inbox_say_so(browser, household):
     h = household
 
     def none(route):
-        answer = route.fetch()
+        answer = pass_on(route)
         route.fulfill(response=answer, body=json.dumps({**answer.json(), "items": [], "total": 0}))
 
     page, problems = signed_in(browser, h, "/ui/accounts", ".side")

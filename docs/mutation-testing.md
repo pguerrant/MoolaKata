@@ -253,8 +253,10 @@ job (1000), whether to run modules whose settled run is current too (no), the jo
 (every one; a name only runs an earlier run's job again, which the same tree's plan names the
 same, and a split job's part runs its whole job again), or instead the earlier runs whose unrun
 changes to run (`rest`), the commit whose lines written since to run (`changed`), or the
-changes to run, by mutmut's names (`changes`). A full, `rest` or `jobs` run starts only on
-tooling whose latest trial on `main` passed (*The tools' own trial*, below).
+changes to run, by mutmut's names (`changes`), with the changes per job (`per_job`, the
+config's `changed_per_job` when empty) and each job's workers (`workers`, 4 when empty). A
+full, `rest` or `jobs` run starts only on tooling whose latest trial on `main` passed (*The
+tools' own trial*, below).
 
 1. **The test map** (6 jobs): the fast tests run once under coverage, each test's setup, call
    and teardown measured in a context of its own, and a fixture shared between tests (a
@@ -340,9 +342,14 @@ lines written since it (every line a change takes away among them), in jobs of a
 changes by area (`ledger.c-1`, …) that run only those. A lane's batch on CI takes the
 `changes` input: mutmut's names of the changes (`moolakata.taxes.books.x_expected__mutmut_278`,
 a function's as a glob, separated by spaces or commas), and the plan
-(`python -m moolakata.dev.mutate changes`) puts each module's in jobs of about 100 changes
-(`taxes.n-1`, …) that run only those, with that module's tests; a name of no module refuses the
-run. A module no test file
+(`python -m moolakata.dev.mutate changes`) puts each module's in jobs of at most `per_job`
+changes (`changed_per_job` in `mutation.toml`, 100, when empty; `taxes.n-1`, …) that run only
+those, with that module's tests, at `workers` each when given; a name of no module refuses the
+run, and a `per_job` or `workers` that isn't a whole number of 1 or more, or either without
+`changes`, refuses it in its first job, before the map and the stats. A change that every test reaches (the store's access
+views, the app's creation) can pass a worker's share of the memory and be stopped, never
+killed; with `per_job` 1 each name is a job of its own, and a change named (not a glob) runs
+alone, at one worker with the whole limit (10 GB), so the run proves them all. A module no test file
 reaches (one run only as a subprocess, where coverage doesn't follow) has nothing to run: its
 job says so, and `gather` names it for the round.
 

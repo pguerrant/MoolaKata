@@ -5,7 +5,7 @@ says so by its name. What is held is the server's answer, changed."""
 import json
 
 import pytest
-from browser import signed_in, wait
+from browser import pass_on, press_in_dialog, signed_in, wait
 from test_browser_positions import OPENED, brokerage, trade
 
 pytestmark = [pytest.mark.browser, pytest.mark.xdist_group("cov_corporate")]
@@ -29,12 +29,12 @@ def test_a_corporate_actions_holdings_none_options_alone_or_short(browser, house
     page.click('button:has-text("Corporate Action")')
     wait(page, ".dialog footer button.primary", problems)
     assert page.locator(".dialog footer button.primary").is_disabled()
-    page.keyboard.press("Escape")
+    press_in_dialog(page, "Escape")
     wait(page, ".dialog", problems, state="detached")
     page.unroute(HELD)
 
     def variants(route):
-        got = route.fetch()
+        got = pass_on(route)
         items = got.json()["items"]
         [zca] = [x for x in items if x["accountId"] == acct]
         opts = {**zca, "instrumentId": "Inst_covopts", "optionsOnly": True}

@@ -5,17 +5,14 @@ confirmed), a browser that can't seal, Sign In Again, removing one after asking,
 switch on an account's Settings."""
 
 import pytest
-from devapp import api_items, visit
+from browser import pass_on
+from devapp import api_items, toast, visit
 from playwright.sync_api import expect
 
 # Its tests share one page and its dev server, one after another.
 pytestmark = [pytest.mark.browser, pytest.mark.xdist_group("cov_connections")]
 
 CARD = "#connections"
-
-
-def toast(page, words: str) -> None:
-    expect(page.locator(".toast", has_text=words).last).to_be_visible()
 
 
 def new_connection(page):
@@ -109,7 +106,7 @@ def test_sign_in_again_opens_schwabs_page(page):
     """S18.7.1: a Connection wanting a new sign-in links to Schwab's page, by its host."""
 
     def wanting(route):
-        v = route.fetch().json()
+        v = pass_on(route).json()
         for c in v["items"]:
             if c["driver"] == "schwab":
                 c["signInAddress"] = "https://api.schwabapi.com/v1/oauth/authorize?x=1"
