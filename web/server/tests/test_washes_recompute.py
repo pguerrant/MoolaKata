@@ -172,3 +172,46 @@ def test_two_rounds_wash_sales_are_the_same_by_their_lots_in_any_order():
     one without a lot sits beside one with, in either order."""
     assert washes._same([_wash("A"), _wash(None)], [_wash(None), _wash("A")])
     assert not washes._same([_wash("A")], [_wash("B")])
+
+
+def _moved(server, here: str, there: str, bought: str, day: dt.date) -> None:
+    """The ten shares of a buy moved from one account to another, a pair of transfers (S1.7)."""
+    with server.db.tx(unscoped="test: the shares moved") as s:
+        stock = s.get(Transaction, bought).instrumentId
+        out = Transaction(id=ids.new_id("Txn"), accountId=here, date=day, kind="transfer-out",
+                          amount=D(0), instrumentId=stock, quantity=D(-10))  # fmt: skip
+        into = Transaction(id=ids.new_id("Txn"), accountId=there, date=day, kind="transfer-in",
+                           amount=D(0), instrumentId=stock, quantity=D(10))  # fmt: skip
+        s.add_all([out, into])
+        s.flush()
+        out.transferId, into.transferId = into.id, out.id
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="#834: a deferred loss is lost when its shares move in kind to another account",
+)
+def test_a_deferred_loss_follows_its_shares_moved_in_kind_to_another_account(server, frozen):
+    """S3.8.3, S3.8.4: the $500 loss washed by a buy back of ten shares in A makes their basis
+    $2,050; moved in kind to B and sold there for $1,400, the loss is $650, all of it washed by
+    the buy back in B: that sale realizes $0 and the new lot costs $1,450 + $650 = $2,100."""
+    make_user(server, "jane")
+    jane = sign_in(server, "jane")
+    a = new_account(jane, name="A", type="brokerage")["id"]
+    b = new_account(jane, name="B", type="brokerage")["id"]
+    loss_sale(jane, a)
+    trade(jane, a, "2026-06-10", "buy", "10", "155", "AAPL")
+    [first] = txn_ids(server, a, "sell")
+    _, bought = txn_ids(server, a, "buy")  # the buy back, after the shares sold
+    _moved(server, a, b, bought, dt.date(2026, 7, 1))
+    trade(jane, b, "2026-08-01", "sell", "10", "140", "AAPL")
+    trade(jane, b, "2026-08-10", "buy", "10", "145", "AAPL")
+    [second] = txn_ids(server, b, "sell")
+    [back] = txn_ids(server, b, "buy")
+    assert rows(server, user_id(jane)) == sorted(
+        [(first, bought, D(10), D("500.00")), (second, back, D(10), D("650.00"))]
+    )
+    v = jane.get("/ui/api/positions").json()
+    assert [r["realized"] for r in v["closed"] if r["symbol"] == "AAPL"] == ["0.00", "0.00"]
+    [held] = [r for r in v["open"] if r["symbol"] == "AAPL"]
+    assert held["cost"] == "2100.00"

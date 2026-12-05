@@ -661,3 +661,5 @@ Doubts:
 - `_same` 3 is killed by a direct test of the helper's rule; whether two rounds can differ in
   the lot alone through `_recompute` I didn't settle. If not, it is also a `remove:` note for
   `lotId` in the key (the `or ""` keeping None sortable would then go too).
+
+Filed: batch 69's doubt 1 is MojoKata/MoolaKata#834; its probe is `test_washes_recompute.py::test_a_deferred_loss_follows_its_shares_moved_in_kind_to_another_account` (xfail strict, citing #834).
