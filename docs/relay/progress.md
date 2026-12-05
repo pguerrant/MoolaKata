@@ -243,3 +243,19 @@ Doubts:
 1. A transaction can be marked reimbursable as a whole and in its parts at once (the save checks each mark against its own amount only), so its whole and a part are both awaited and both counted: a payback of the whole and one of the part could pay the same money back twice. marked 94 is killed by pinning the order the code gives (whole first); the owner may want the two marks refused together (`shape:`), which would leave 94 equivalent.
 2. S2.9.2 says a deposit "of the amount awaited or less" is offered; `offers` also offers larger ones last (its docstring: an expense report paying several), as S2.9.2's next sentence allows. Pinned as the code states (big deposit last); the requirement's wording may want "first" for the smaller ones.
 3. Both tests take about 1.8 s locally (some twenty API saves each), in line with `test_reimbursements.py`'s and `test_reimbursements_sums.py`'s.
+
+## Batch 46
+
+Files: `web/server/tests/test_runtime.py`.
+
+Counts (37): killed 36, standing 0, queued 1, bug 0, still left 0.
+
+Killed: record_run 4 to 19 (S13.4: a task's last run is kept by its name, started, finished and error, read back through `last_runs`; a later run takes its place, its error cleared when it has none; a second task's run is kept beside it), 20 to 27 (a task's end is told to every stream as `task` with its name alone: Settings › Backups and Key storage reload on theirs), 28 to 39 (S12.11.2: the end of any task asks the alerts task to look at once, but for `alerts`, `alert-summaries`, `linked-copies` and `quotes`; each of the four and two others asked in turn). Records through the test server's own store; the stream read through a real subscriber on the server's broker, bound to the test's loop; the alerts task a no-op registered on the server's own `Tasks`, its `requested` flag read; no stand-ins. Each change was tried first on a scratch copy of runtime.py (notes 1), giving the same split. runtime.py is the same at 849031dd and MojoKata main (notes 25).
+
+Queued:
+- `moolakata.runtime.x_record_run__mutmut_1`: equivalent: `TaskRun` is seen `server` (no access view), so a session naming no reason reads and writes it exactly as one naming "runtime: record": `scoping._scope` refuses an unscoped session only for tables with a view, and nothing else reads the session's scope.
+
+Proof: `pguerrant/MoolaKata:47459028400` (success): killed 36, survived 1. Every change counted killed shows killed; the 1 survived is the queued one.
+
+Doubts:
+1. S12.11.2 says the alerts look at once "after any other background task ends but the linked copies' sweeper"; the code also skips `alert-summaries` and `quotes` (its comment: the Watchlist's quotes raise none). Pinned as the code states (28 to 36); the requirement's wording may want those two named beside the sweeper, or the code may want them to ask.
