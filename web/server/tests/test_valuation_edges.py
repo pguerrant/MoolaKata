@@ -424,7 +424,60 @@ def test_multipliers_name_only_the_live_contracts_asked_for(server):
         assert valuation.multipliers(s, [a, gone, under]) == {a: 100}
 
 
+def test_prices_ahead_are_asked_once_per_owner_and_kept_for_the_reads_later_asks(
+    server, monkeypatch
+):
+    """`price_ahead`: a read over many accounts asks for every price its owner's accounts hold
+    once per owner, on the day asked or from it to the last as points, and the read's later
+    asks, account by account, find them kept. An owner whose accounts hold nothing asks for
+    nothing, and the owners after it are asked for still."""
+    jane, bob = make_user(server, "jane").id, make_user(server, "bob").id
+    with server.db.tx(unscoped="test") as s:
+        empty, a, b = _account(s, bob), _account(s, jane), _account(s, jane)
+        x, y = _instrument(s, "XRZ"), _instrument(s, "YQV")
+        _trade(s, a, x, sep(1), "10")
+        _trade(s, b, y, sep(2), "20")
+        _close(s, x, sep(3), "11")
+        _close(s, y, sep(3), "21")
+    asked = []
+    tiers = valuation._tiers
+
+    def counted(s, instrument_ids, first, last, owner):
+        # Counts the asks and answers them as ever.
+        asked.append((owner, sorted(instrument_ids), first, last))
+        return tiers(s, instrument_ids, first, last, owner)
+
+    monkeypatch.setattr(valuation, "_tiers", counted)
+    day, first = sep(10), sep(5)  # neither is today, a day none asked for falls to
+    with server.db.read(unscoped="test") as s:
+        valuation.price_ahead(s, [_ledger(s, i) for i in (empty, a, b)], day)
+        got = {i: valuation.prices(s, [i], day, owner=jane)[i].price for i in (x, y)}
+    assert asked == [(jane, sorted([x, y]), day, day)]
+    assert got == {x: D(11), y: D(21)}
+    asked.clear()
+    with server.db.read(unscoped="test") as s:
+        valuation.price_ahead(s, [_ledger(s, i) for i in (empty, a, b)], first, day)
+        points = {i: valuation.price_points(s, [i], first, day, owner=jane)[i] for i in (x, y)}
+    assert asked == [(jane, sorted([x, y]), first, day)]
+    assert points == {x: [(first, D(11))], y: [(first, D(21))]}
+
+
 # ---------- holdings and an account's value ----------
+
+
+def test_a_read_works_an_accounts_positions_on_a_day_out_once(server):
+    """A read keeps an account's positions on a day once worked out: asked again for that day,
+    it gives the same, not worked again; another day is worked out on its own."""
+    owner = make_user(server, "jane").id
+    with server.db.tx(unscoped="test") as s:
+        a, x = _account(s, owner), _instrument(s, "XRZ")
+        _trade(s, a, x, sep(1), "10")
+    with server.db.read(unscoped="test") as s:
+        led = _ledger(s, a)
+        once = valuation.positions(s, led, sep(10))
+        assert [(p.instrumentId, p.quantity) for p in once] == [(x, D(1))]
+        assert valuation.positions(s, led, sep(10)) is once
+        assert valuation.positions(s, led, sep(11)) is not once
 
 
 @pytest.fixture
