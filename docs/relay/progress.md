@@ -477,3 +477,35 @@ Doubts:
   process workers, but it would not be beside threads.
 
 Filed: `zone_from` 30 is MojoKata/MoolaKata#821 (the xfail reason cites it).
+
+## Batch 66
+
+Files: `web/server/tests/test_user_zones_change.py` (new, 4 tests: no file of lane 17's own
+fitted, notes item 15; `test_bitcoin_dates.py`, where `change`'s API tests live, is bitcoin's).
+
+Counts (28): killed 26, standing 0, queued 2, bug 0, still left 0.
+
+Killed: `change` 10 (a first change from 1 January 1900 is the user's one entry, none kept for
+the time zone before); 24 (an entry from the correction's very date is replaced too); 7, 25,
+26, 28 (each replaced entry deleted by its user, at the change's one moment, with a clock that
+moves on at every reading: notes 13a, 24); 52-56, 60-72 (the Activity row whole: S10.8's
+`profile.updated`, the user's doing about themselves, theirs, naming `timeZone`); 77, 85 (a
+correction to Tokyo from Dec 31 dates again coins received at 01:00 UTC that day, after
+Tokyo's 00:00 but before the server's, Chicago's, and returns 1). Records through `make_user`,
+the save API (`create` of `UsrTz`) and `sync.record`; the moving-clock and redating tests call
+`user_zones.change` in an unscoped session (the only way to read its count and to move the
+clock inside one change). No stubs.
+
+Queued:
+- `moolakata.user_zones.x_change__mutmut_44`: equivalent: `s.expire(u, None)` expires every attribute in place of `timeZone`; the one caller (`ui/profile._zone_create`) passes a user fresh from `s.get` with nothing pending, so the reload gives the same values.
+- `moolakata.user_zones.x_change__mutmut_46`: equivalent: as 44 (`s.expire(u)` is every attribute).
+
+Proof: `pguerrant/MoolaKata:47464329987` (run succeeded): killed 26, survived 2 (the two
+queued above); every killed one as counted. A scratch-copy trial showed the same before the
+proof.
+
+Doubts:
+- Notes 24 (one save, one instant): `change` reads the clock once for the entries it replaces,
+  but the new entry's `createdAt` and the Activity row's `at` are later readings (their
+  defaults). No survivor here turns on that, so no xfail was written; if the ruling covers
+  them, it is a bug for an issue (the test would assert all three equal under a moving clock).
