@@ -672,3 +672,96 @@ def test_with_no_receipt_left_to_ask_for_those_fetched_are_placed_in_the_open_co
         assert _files(server, link_id) == {}
     finally:
         server.copies.release(link_id)
+
+
+# ---------- receipts placed in the copy (S11.9.5.2)
+
+
+def _opened(srv, link_id: str, *files: tuple[str, str]):
+    """The link's copy made and unlocked, each receipt record of `files` in it (its id and
+    its file's name, "" while it hasn't arrived), and this server's link key made as it is
+    when it first links. Released by the caller."""
+    from sqlalchemy import insert
+
+    from moolakata.links import copydb
+
+    data_dir = srv.config.data_dir
+    public, words, _ = srv.copies.create(data_dir, link_id, "User_x", NOW)
+    o = srv.copies.unlock(data_dir, link_id, public, " ".join(words), "User_x", NOW)
+    with o.engine.begin() as conn:
+        for fid, name in files:
+            row = {"id": fid, "itemId": "Acct_1", "fileName": name, "contentType": ""}
+            conn.execute(insert(copydb.File).values(**row, length=1, sha256="h", meta="{}"))
+    with srv.db.tx(unscoped="test") as s:
+        keys.public_of(s, srv.keys.secrets)
+    return o
+
+
+def _copy_names(o) -> dict[str, str]:
+    """The copy's receipt records: each id with its file's name."""
+    from moolakata.links import copydb
+
+    with o.engine.connect() as conn:
+        return dict(conn.execute(select(copydb.File.c.id, copydb.File.c.fileName)).all())
+
+
+def _fetched(srv, link_id: str, *names: tuple[str, str | None]) -> None:
+    """The link's receipts waiting to be placed: each id with the name it was fetched under,
+    None for one not yet fetched."""
+    with srv.db.tx(unscoped="test") as s:
+        for fid, name in names:
+            s.add(LinkFile(linkId=link_id, fileId=fid, missedAt=EARLIER, fileName=name))
+
+
+def test_a_receipt_fetched_is_placed_in_its_own_record_of_the_open_copy_alone(server, monkeypatch):
+    """S11.9.5.2: a receipt fetched after its change reaches the copy as soon as it is open,
+    in the one record of the copy that waits for it, and stops waiting. A record that already
+    has its file keeps it, one still waiting for another receipt stays waiting, and another
+    link's receipts are its own. Placing them is no use of the copy by a person, so it doesn't
+    put off when the copy locks (S11.9.4)."""
+    now = [100.0]
+    monkeypatch.setattr(server.copies, "clock", lambda: now[0])
+    link_id, _ = _link(server)
+    other, _ = _link(server)
+    o = _opened(server, link_id, ("Rcpt_1", ""), ("Rcpt_2", ""), ("Rcpt_3", "had.mkr"))
+    try:
+        _fetched(server, other, ("Rcpt_2", "theirs.mkr"))
+        _fetched(server, link_id, ("Rcpt_1", "k1.mkr"), ("Rcpt_3", "k3.mkr"), ("Rcpt_4", None))
+        now[0] = 1000.0
+        assert receive.place_arrived(server, link_id) == 1
+        assert _copy_names(o) == {"Rcpt_1": "k1.mkr", "Rcpt_2": "", "Rcpt_3": "had.mkr"}
+        assert "Rcpt_1" not in _files(server, link_id)
+        assert _files(server, other) == {"Rcpt_2": (0, None, True)}
+        assert o.used == 100.0
+    finally:
+        server.copies.release(link_id)
+
+
+def test_nothing_is_placed_while_the_copy_is_locked_or_no_receipt_has_been_fetched(server):
+    """S11.9.5.2: a receipt fetched while the copy is locked waits for its unlock, and with
+    none fetched there is nothing to place."""
+    locked, _ = _link(server)
+    _fetched(server, locked, ("Rcpt_1", "k1.mkr"))
+    assert receive.place_arrived(server, locked) == 0
+    assert _files(server, locked) == {"Rcpt_1": (0, None, True)}
+    link_id, _ = _link(server)
+    o = _opened(server, link_id, ("Rcpt_1", ""))
+    try:
+        _fetched(server, link_id, ("Rcpt_1", None))
+        assert receive.place_arrived(server, link_id) == 0
+        assert _copy_names(o) == {"Rcpt_1": ""}
+    finally:
+        server.copies.release(link_id)
+
+
+def test_a_receipt_delivered_with_its_change_is_kept_sealed_in_the_copys_receipts_folder(server):
+    """S11.9.1, S11.9.5.2: a receipt the peer delivers is written as it came into the copy's
+    `receipts/` folder, as `<random-id>.mkr`, a new name for each."""
+    link_id, _ = _link(server)
+    first = receive.keep_delivered(server, link_id, [b"sealed ", b"by the peer"])
+    second = receive.keep_delivered(server, link_id, [b"another"])
+    assert re.fullmatch(r"[0-9a-f]+\.mkr", first) and re.fullmatch(r"[0-9a-f]+\.mkr", second)
+    assert first != second
+    assert _receipts(server, link_id) == sorted([first, second])
+    kept = copy.folder(server.config.data_dir, link_id) / "receipts" / first
+    assert kept.read_bytes() == b"sealed by the peer"
