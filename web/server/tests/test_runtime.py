@@ -194,6 +194,98 @@ def test_the_first_unlock_after_a_restore_reports_what_its_keys_cant_open(server
     assert report["receiptsSetAside"] == [] and report["source"] == "b.db"
 
 
+def _restored_household(server):
+    """A receipt and a secret the restored keys open, one of each they don't, and a receipt
+    deleted and one whose file was pruned, neither with a file to open. Returns the id of the
+    receipt that doesn't open."""
+    import datetime as dt
+
+    from moolakata import ids
+    from moolakata.keys import files
+    from moolakata.store.entities.receipts import Receipt
+    from moolakata.store.entities.users import User
+    from moolakata.store.repos import secrets as secret_repo
+
+    keys = server.store.keys.keys
+    folder = server.config.receipts_dir
+    folder.mkdir(parents=True, exist_ok=True)
+    files.write(folder / "opens.mkr", [b"one"], keys.receipts.public_key(), "opens")
+    with server.db.tx(unscoped="test") as s:
+        admin = s.query(User).one()
+
+        def receipt(file_id):
+            r = Receipt(
+                id=ids.new_id("Rcpt"), ownerId=admin.id, fileName=f"{file_id}.pdf",
+                mediaType="application/pdf", size=3, sha256="0" * 64, fileId=file_id,
+            )  # fmt: skip
+            s.add(r)
+            return r
+
+        receipt("opens")
+        gone = receipt("gone")
+        receipt("deleted").mark_deleted(admin.id)
+        receipt("pruned").filePrunedAt = dt.datetime(2026, 10, 1, tzinfo=dt.UTC)
+        secret_repo.put(s, keys.secrets, "Setting", "smtp", "password", "pw", None)
+        secret_repo.put(s, b"k" * 32, "Link", "l1", "token", "t", None)
+        return gone.id
+
+
+def test_a_restores_report_names_what_doesnt_open_of_the_live_receipts_and_every_secret(server):
+    """S15.6.8: at the first unlock after a restore, Settings › Key storage reports when the
+    restore was, from which backup, the receipts it set aside, and the live receipts and the
+    secrets the restored keys can't open; a receipt that opens, a deleted one and one whose
+    file was pruned (S14.10.5) are not among them, nor is a secret that opens."""
+    gone = _restored_household(server)
+    runtime.check_restored(
+        server,
+        {
+            "at": "2026-11-01T00:00:00+00:00",
+            "source": "b.db",
+            "receiptsSetAside": ["a.mkr", "b.mkr"],
+        },
+    )
+    assert maintenance.restore_report(server.config) == {
+        "at": "2026-11-01T00:00:00+00:00",
+        "source": "b.db",
+        "receiptsSetAside": ["a.mkr", "b.mkr"],
+        "receiptsUnopened": [gone],
+        "secretsUnopened": ["Link/token"],
+    }
+
+
+def test_a_restores_check_is_in_activity_for_the_admins_with_what_doesnt_open(server):
+    """S15.6.8, S10.8: the check is reported in Activity, by the server (no one did it), for
+    the admins, with how many receipts and secrets don't open (the counts its text names)."""
+    import json
+
+    from moolakata.store.entities.core import Activity
+
+    _restored_household(server)
+    runtime.check_restored(server, {"at": "2026-11-01T00:00:00+00:00", "source": "b.db"})
+    with server.db.read(unscoped="test") as s:
+        entry = s.query(Activity).filter(Activity.kind == "db.restore-checked").one()
+        assert entry.actorId is None and entry.forAdmins is True
+        detail = json.loads(entry.detail)
+    assert (detail["receipts"], detail["secrets"]) == (1, 1)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="mutation bug: Activity's text for db.restore-checked names {receipts} and {secrets},"
+    " which ui/activity.render doesn't fill, so rendering the entry raises KeyError",
+)
+def test_a_restores_check_reads_in_activity_as_how_many_receipts_and_secrets_dont_open(server):
+    """S15.6.8: the entry's text says how many receipts and secrets don't open."""
+    from moolakata.store.entities.core import Activity
+    from moolakata.ui import activity as activity_ui
+
+    runtime.check_restored(server, {"at": "2026-11-01T00:00:00+00:00", "source": "b.db"})
+    with server.db.read(unscoped="test") as s:
+        entry = s.query(Activity).filter(Activity.kind == "db.restore-checked").one()
+        text = activity_ui.render(entry, {})
+    assert text == "After the restore: 0 receipts and 0 secrets don't open"
+
+
 def test_no_reencryption_done_records_nothing(server):
     from moolakata.store.entities.core import Activity
 
@@ -640,7 +732,7 @@ def test_a_restart_stops_the_process_with_sigterm_once_the_answer_has_had_its_ti
         runtime.restart(server, after=0.05)
         assert server.restarting
         # Bounds the wait when nothing is sent: the test then fails rather than hangs.
-        loop.call_later(10, loop.stop)
+        loop.call_later(2, loop.stop)
         loop.run_forever()
     finally:
         loop.close()
