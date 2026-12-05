@@ -375,3 +375,29 @@ Proof: `pguerrant/MoolaKata:47482236290` (success): killed 3, survived 20. Every
 
 Doubts:
 1. The 19 detail changes are queued `remove:` as batch 50's set-aside count was, rather than killed by pinning a detail nobody reads. The host's `moolakata keys reencrypt` (keys/cli.py) queues a `keys.reencrypted` entry with the same detail, so whatever the owner decides (remove it, or have the text name what was set aside) applies to both.
+
+## Batch 52
+
+Files: `web/server/tests/test_runtime.py`.
+
+Counts (37): killed 31, standing 0, queued 1, bug 5, still left 0.
+
+Killed: take_host_events 10, 16, 28, 29 (S15.4.7, S15.7.4: a host command's entry is `via` "host", which Activity's list shows as "On the host"), 11, 17, 30 (for the admins: read back through an admin's own scoped session, so the access view decides), 12, 18, 31 to 34 (its text names what it did, from the queued detail: "A backup was made on the host (moolakata-20261204.db)"), 41 to 44 (the kinds taken are returned, which the host-events task reads to rerun the alerts on a phrase checked on the host); 21, 23, 26, 27 (a queued line naming no kind is still recorded, as the host's, of kind `host`); unlock 2, 14, 15, 20, 24, 25 and _complete 3 (S15.7.2: with a re-encryption pending, the run's seed is the one asked for, the locked screen's progress is set and an earlier failure's words cleared (`error` null in the lock state, not ""), the server holds the run in `background` while it lasts and lets it go once done, and an unlock that waits, the default, returns only once it has ended); unlock 1, 28, _open 8 (S17.7: the seed asked for reaches the serve, and an unlock not asking seeds nothing). Events queued through the real `maintenance.queue_host_event`, entries read and rendered through `ui/activity.render`. Stand-ins: `runtime.build` and `runtime._serve` in the unlock tests (each tested on its own; a real unlock opens the database under its key derivation and starts every task and the receipt reader), as the file's re-encryption-failure and relock tests already do; `reencrypt.pending` and `check_phrase` as in the existing failure test. Each change was tried first on a scratch copy of runtime.py (notes 1, 30: an absolute PYTHONPATH, the unchanged copy passing and a broken one failing), giving the same split. runtime.py is the same at 849031dd and MojoKata main 45edfe7c (notes 25).
+
+Also (not counted, notes 3): take_host_events 21, 23, 26, 27, killed by a hand-written queue line, are a shape no writer makes: shape: `maintenance.queue_host_event`, the queue's one writer, always names a kind, so the default `host` serves only a hand-edited file. And unlock 1, killed by a direct call, is a default that matters to no caller today: the unlock page and the welcome leave it, but `seed` is read only in dev mode (`_serve`), where the start unlocks first with `seed` given and those routes then find the store open.
+
+Queued:
+- `moolakata.runtime.x_take_host_events__mutmut_5`: equivalent: as record_reencryption 4 (batch 51): the session only adds Activity rows; `scoping._scope` looks only at selects, the write checks run only for a user's session, so a session naming no reason writes the same.
+
+Bug:
+- `moolakata.runtime.x_take_host_events__mutmut_35`: bug: a host command's Activity entry is dated when the server took it (the unlock, or the quarter-hourly take), not when the host ran it: S15.7.4 has Activity record when a rotation (and every `keys verify`) happened, a command run while the server was down "recorded at the next unlock". The host's own time is kept only as the detail's `at`, which nothing reads, so these five changes to it survive. Test: `test_runtime.py::test_a_host_commands_entry_is_dated_when_the_host_ran_it` (xfail, strict).
+- `moolakata.runtime.x_take_host_events__mutmut_36`: bug: as take_host_events 35 (the `at` key renamed).
+- `moolakata.runtime.x_take_host_events__mutmut_37`: bug: as take_host_events 35 (the time left out).
+- `moolakata.runtime.x_take_host_events__mutmut_38`: bug: as take_host_events 35.
+- `moolakata.runtime.x_take_host_events__mutmut_39`: bug: as take_host_events 35.
+
+Proof: `pguerrant/MoolaKata:47484942041` (success): killed 31, survived 6. Every change counted killed shows killed; the 6 survived are the queued one and the five bug ones.
+
+Doubts:
+1. The bug (take_host_events 35 to 39) reads S15.7.4's "when" as the time the host ran the command, which Activity's time column should show; today a command run while the server was down shows the next unlock's time, and one run beside it up to a quarter of an hour late. The fix would date the entry from the queued `at` (and could then drop it from the detail).
+2. unlock 15 is killed on the lock state's `error` being null after a fresh re-encryption starts, not "": the locked screen itself reads it only as true or false, so the screen alone shows no difference.
