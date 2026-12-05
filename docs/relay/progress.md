@@ -217,3 +217,29 @@ Doubts:
 1. failed 8 is killed by looking at the guard's private `_by_user` (no public count of a username's held failures; `held()` counts keys). Following notes 22 as a second trim; if the coordinator reads it as code no caller needs, it is `remove:` instead.
 2. `_sweep` 1 is queued `mark:` as a cost cadence (notes 14 in spirit: not a value, but a "how often" no requirement names). Batch 43 killed Window._sweep 5, 6, which forget wrongly; this one only forgets correctly, more often.
 3. address_key 6 is killed by asking that None and the sign-in's "-" be one key, a consistency the code gives (gate and hellos pass None, the sign-in "-"), rather than by naming data "XX-XX" (notes 13b). If that consistency isn't a rule (no limiter gets both), it is `equivalent:` instead.
+
+## Batch 45
+
+Files: `web/server/tests/test_reimbursements_marks.py` (new: `test_reimbursements.py` is lane 21's, notes 15; `test_reimbursements_sums.py` holds the sums alone).
+
+Counts (38): killed 31, standing 0, queued 7, bug 0, still left 0.
+
+Killed: marked 8, 20 (S2.9: only the accounts asked; the caller reads as the server, so nothing else narrows it), 9, 21 (a deleted transaction's marks, whole or a part's, aren't awaited), 22 (nor a deleted part's), 41 (an unpaired pairing pays nothing), 49 (two pairings of one spending add up), 52, 56, 70, 74, 75, 76 (each mark carries its own spending id, payee, category and who owes it, a part's from the part), 93 (a transaction's parts by their ids whichever order the database gives the rows in, read with `reverse_unordered_selects` off and on, notes 16a), 94 (a transaction marked whole and in a part too is listed whole first: the save holds both marks); offers 2, 3 (nothing offered for a mark with nothing awaited, a second guard beside the caller's `awaited > 0`, notes 22), 4 (a dollar awaited is offered), 15 (only the accounts asked), 16 (not a deleted deposit), 17 (not a transfer), 19 (not a dividend, a trade's), 20, 27 (from the spending's own day), 21, 28 (to 90 days after it, S2.9.2), 26, 43 (a deposit of a dollar, a dollar free, is offered), 36, 37 (a deposit is offered at what of it isn't yet pairing other spending), 42 (one all paired is not). Records built through the API (accounts, transactions with parts, a dividend, a transfer, pairings, deletes); `marked` and `offers` called with an unscoped session; no stand-ins. Each change was tried first on a scratch copy of reimbursements.py (notes 1), giving the same split.
+
+Queued:
+- `moolakata.reimbursements.x_marked__mutmut_25`: equivalent: Split has one foreign key to Transaction (`transactionId`), so the join SQLAlchemy infers is the one written.
+- `moolakata.reimbursements.x_marked__mutmut_27`: equivalent: as marked 25.
+- `moolakata.reimbursements.x_marked__mutmut_40`: equivalent: without the filter every live pairing is read, but `paid` is looked up only at the marks' own (spending, part) keys, so the others' sums are never read; only the work differs.
+- `moolakata.reimbursements.x_offers__mutmut_1`: mark: offering at most 5 deposits is a choice no requirement names (S2.9.2 says only which deposits are offered; notes 14).
+- `moolakata.reimbursements.x_offers__mutmut_18`: equivalent: a transaction of 0 or less has nothing free (its amount less paired sums the table's `amount > 0` check keeps positive), so the `f > 0` filter drops it anyway.
+- `moolakata.reimbursements.x_offers__mutmut_25`: equivalent: as offers 18, for a transaction of exactly 0.
+- `moolakata.reimbursements.x_offers__mutmut_49`: equivalent: the second key differs only where the free amount equals the amount awaited, where the first key already sets those deposits apart, and among them it is the same for all.
+
+Also (not counted, notes 3): offers 2, 3 repeat the caller's own filter (`ui/reimbursements.awaiting` keeps only marks with something awaited), killed by a direct call as a second guard (notes 22).
+
+Proof: `pguerrant/MoolaKata:47445637161` (success): killed 30, survived 8 (marked 94 among them, before its test). Second proof, with marked 94's test: `pguerrant/MoolaKata:47450119705` (success): killed 31, survived 7. Every change counted killed shows killed; the 7 survived are the queued ones.
+
+Doubts:
+1. A transaction can be marked reimbursable as a whole and in its parts at once (the save checks each mark against its own amount only), so its whole and a part are both awaited and both counted: a payback of the whole and one of the part could pay the same money back twice. marked 94 is killed by pinning the order the code gives (whole first); the owner may want the two marks refused together (`shape:`), which would leave 94 equivalent.
+2. S2.9.2 says a deposit "of the amount awaited or less" is offered; `offers` also offers larger ones last (its docstring: an expense report paying several), as S2.9.2's next sentence allows. Pinned as the code states (big deposit last); the requirement's wording may want "first" for the smaller ones.
+3. Both tests take about 1.8 s locally (some twenty API saves each), in line with `test_reimbursements.py`'s and `test_reimbursements_sums.py`'s.
