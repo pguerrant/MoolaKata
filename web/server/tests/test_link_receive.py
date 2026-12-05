@@ -265,3 +265,130 @@ def test_a_receipt_taken_stops_waiting_and_one_that_cant_be_fetched_waits_once_m
         "Rcpt_3": (1, "peer.test didn't answer.", now),
     }
     assert _waiting(server, b) == {"Rcpt_1": (1, None, early), "Rcpt_2": (2, "x", early)}
+
+
+def test_an_item_sent_with_no_owner_is_kept_as_unknown_and_said_to_be_someones(server, fixed):
+    """Link protocol §4.2: an item whose owner the peer didn't name (none, or nothing but
+    spaces) is kept as owned by "?" in the registry, and Activity's line for the pull says
+    whose it is as "someone's" (S11.8)."""
+    import json
+
+    from moolakata.store.entities.core import Activity
+
+    link_id, src = _link(server)
+    items = [
+        {"id": "none", "kind": "account", "viewers": []},
+        {"id": "blank", "kind": "account", "ownerName": " \t ", "viewers": []},
+        {"id": "named", "kind": "account", "ownerName": "Kim Lee", "viewers": []},
+    ]
+    receive.take(server, link_id, src.change(1, items=items))
+    with server.db.read(unscoped="test") as s:
+        owners = dict(
+            s.execute(
+                select(LinkedItem.remoteId, LinkedItem.ownerName).where(
+                    LinkedItem.linkId == link_id
+                )
+            ).all()
+        )
+        (detail,) = s.scalars(
+            select(Activity.detail).where(
+                Activity.kind == "link.pulled", Activity.subjectId == link_id
+            )
+        )
+    assert owners == {"none": "?", "blank": "?", "named": "Kim Lee"}
+    assert json.loads(detail)["shares"] == [
+        "someone's account",
+        "someone's account",
+        "Kim Lee's account",
+    ]
+
+
+# ---------- a paused link's change: removals and narrowings alone (S11.4; §4.3.6)
+
+
+def _paused(src: Source, seq: int, **more) -> dict:
+    """A paused link's change as the peer signs it: its sequence and time, and what it holds."""
+    return changes.sign(src.key, {"seq": seq, "asOf": NOW.isoformat(), **more})
+
+
+def _viewers(srv, link_id: str) -> dict[str, list[str]]:
+    """The link's items: each remote id with the people here it names."""
+    import json
+
+    with srv.db.read(unscoped="test") as s:
+        return {
+            it.remoteId: json.loads(it.viewers or "[]")
+            for it in s.scalars(select(LinkedItem).where(LinkedItem.linkId == link_id))
+        }
+
+
+def _name(srv, link_id: str, viewers: dict[str, str]) -> None:
+    """Set the people (as stored: JSON text, or as given when not a list) each item names."""
+    import json
+
+    with srv.db.tx(unscoped="test") as s:
+        for it in s.scalars(select(LinkedItem).where(LinkedItem.linkId == link_id)):
+            if it.remoteId in viewers:
+                v = viewers[it.remoteId]
+                it.viewers = json.dumps(v) if isinstance(v, list) else v
+
+
+def _pulls(srv) -> list[tuple]:
+    """Each `link.pulled` line: who did it, what about, for whom, and its detail."""
+    import json
+
+    from moolakata.store.entities.core import Activity
+
+    with srv.db.read(unscoped="test") as s:
+        return [
+            (a.actorId, a.subjectKind, a.subjectId, a.forAdmins, json.loads(a.detail))
+            for a in s.scalars(select(Activity).where(Activity.kind == "link.pulled"))
+        ]
+
+
+def test_a_paused_links_change_removes_and_narrows_its_own_links_items_alone(server, fixed):
+    """S11.4: a change over a paused link removes the items it names and takes the people it
+    names off those still shared, on its own link alone (another link's items of the same ids
+    keep theirs), its sequence unmoved; Activity says to admins how many items it changed. A
+    narrowing naming no one the item names changes nothing and isn't counted, nor is an item
+    that names no one (its people never stored: empty text). Sent again, it finds nothing to
+    change and says nothing."""
+    (a, src), (b, _) = _link(server, gotSeq=4), _link(server, gotSeq=4)
+    both = ["Usr_1", "Usr_2"]
+    for link_id in (a, b):
+        _add_items(server, link_id, "gone", "narrowed", "untouched", "named-no-one", "kept")
+        _name(server, link_id, {r: both for r in ("gone", "narrowed", "untouched", "kept")})
+        _name(server, link_id, {"named-no-one": ""})
+    narrowed = [
+        {"id": "narrowed", "viewers": ["Usr_1"]},
+        {"id": "untouched", "viewers": ["Usr_9"]},
+        {"id": "named-no-one", "viewers": ["Usr_1"]},
+    ]
+    change = _paused(src, 5, removed=["gone"], narrowed=narrowed)
+    assert receive.take(server, a, change, registry_only=True) == set()
+    assert _viewers(server, a) == {
+        "narrowed": ["Usr_2"],
+        "untouched": both,
+        "named-no-one": [],
+        "kept": both,
+    }
+    assert _viewers(server, b) == {
+        **{r: both for r in ("gone", "narrowed", "untouched", "kept")},
+        "named-no-one": [],
+    }
+    assert _row(server, a).gotSeq == 4
+    assert _pulls(server) == [(None, "link", a, True, {"count": 2, "shares": []})]
+
+    assert receive.take(server, a, change, registry_only=True) == set()
+    assert len(_pulls(server)) == 1
+
+
+def test_a_paused_links_change_with_removals_and_no_narrowings_is_taken(server, fixed):
+    """Link protocol §4.3.6: a paused link's change may leave its narrowings out; its
+    removals are taken the same."""
+    link_id, src = _link(server)
+    _add_items(server, link_id, "gone", "kept")
+    change = _paused(src, 1, removed=["gone"])
+    assert receive.take(server, link_id, change, registry_only=True) == set()
+    assert set(_items(server, link_id)) == {"kept"}
+    assert _pulls(server) == [(None, "link", link_id, True, {"count": 1, "shares": []})]
