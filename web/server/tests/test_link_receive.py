@@ -4,11 +4,13 @@ S11.4, S11.9)."""
 import datetime as dt
 
 import pytest
+from conftest import make_user
 from sqlalchemy import select
 
 from moolakata import clock, ids
 from moolakata.links import changes, client, keys, receive, signing
 from moolakata.store.entities.links import Link, LinkedItem, LinkFile
+from moolakata.store.entities.users import User
 
 EARLIER = dt.datetime(2026, 3, 1, tzinfo=dt.UTC)
 
@@ -392,3 +394,108 @@ def test_a_paused_links_change_with_removals_and_no_narrowings_is_taken(server, 
     assert receive.take(server, link_id, change, registry_only=True) == set()
     assert set(_items(server, link_id)) == {"kept"}
     assert _pulls(server) == [(None, "link", link_id, True, {"count": 1, "shares": []})]
+
+
+# ---------- what Activity says a change carried (S11.8)
+
+
+def _directory(srv, link_id: str, users: dict[str, str]) -> None:
+    """The peer's users kept here as the link's remote users: each id there with its name."""
+    from moolakata.links import manage
+
+    with srv.db.tx(unscoped="test") as s:
+        manage.apply_directory(
+            s,
+            s.get(Link, link_id),
+            {"users": [{"id": rid, "username": rid, "displayName": n} for rid, n in users.items()]},
+        )
+
+
+def _shares(srv, link_id: str, change: dict, here: bool) -> list[str]:
+    with srv.db.read(unscoped="test") as s:
+        return receive.shares_of(s, link_id, change, here=here)
+
+
+def test_a_change_sent_names_its_viewers_by_this_links_remote_users_names(server):
+    """S11.8: a change this server sends names the people each share names as the peer's
+    users this link knows them by (their ids there), in name order, *someone* for one it
+    doesn't know; another link's user of the same id there, or a user of this server, is not
+    them. Each share is its owner's (*someone's* when none came) kind of item (*item* when
+    none came), dashes read as spaces, never the item's name."""
+    (a, _), (b, _) = _link(server), _link(server)
+    _directory(server, a, {"u1": "Kim Lee", "u2": "Al Ng"})
+    _directory(server, b, {"u1": "Bo Other", "u3": "Cy Other"})
+    zed = make_user(server, "zed")
+    change = {
+        "items": [
+            {
+                "id": "r1",
+                "name": "Joint",
+                "kind": "tax-book",
+                "ownerName": "Jo Doe",
+                "viewers": ["u1", "u3", "u2", zed.id],
+            },
+            {"id": "r2", "viewers": ["u2"]},
+            {"id": "r3", "kind": "account", "ownerName": "Jo Doe", "viewers": []},
+        ]
+    }
+    assert _shares(server, a, change, here=False) == [
+        "Jo Doe's tax book for Al Ng, Kim Lee, someone, someone",
+        "someone's item for Al Ng",
+        "Jo Doe's account",
+    ]
+
+
+def test_a_change_taken_names_its_viewers_by_this_servers_own_users_names(server):
+    """S11.8: a change taken names the people each share names as this server's own users
+    (their ids here), *someone* for one that isn't: a remote user is not one, whatever its
+    id there."""
+    link_id, _ = _link(server)
+    zed = make_user(server, "zed")
+    _directory(server, link_id, {"u1": "Kim Lee"})
+    with server.db.read(unscoped="test") as s:
+        (kim,) = s.scalars(select(User.id).where(User.linkId == link_id))
+    change = {"items": [{"kind": "account", "ownerName": "Jo", "viewers": [kim, "u1", zed.id]}]}
+    assert _shares(server, link_id, change, here=True) == ["Jo's account for Zed, someone, someone"]
+
+
+# ---------- a link ended (S11.4, S11.6)
+
+
+def test_an_ended_links_copy_and_what_this_server_knew_of_it_go_and_no_other_links(server):
+    """S11.6: ending a link here deletes its copy, the items it brought, what this server
+    sent over it, and the copy's access key (S11.9.2); another link keeps all of its own."""
+    from moolakata.links import copy
+    from moolakata.store.entities.links import LinkSent
+
+    with server.db.read(unscoped="test") as s:
+        admin = s.scalars(select(User.id).where(User.username == "admin")).one()
+    key = {"copyPublicKey": keys.b64(b"c" * 32), "copyKeyAt": EARLIER, "copyKeyById": admin}
+    (a, _), (b, _) = _link(server, **key), _link(server, **key)
+    folders = {}
+    for link_id in (a, b):
+        _add_items(server, link_id, "r1", "r2")
+        with server.db.tx(unscoped="test") as s:
+            for item in ("r1", "r2"):
+                s.add(LinkSent(linkId=link_id, itemId=item, path="p", viewer="u1", hash="h"))
+        folders[link_id] = copy.folder(server.config.data_dir, link_id)
+        folders[link_id].mkdir(parents=True)
+        (folders[link_id] / "copy.db").write_bytes(b"x")
+
+    receive.forget(server, a)
+
+    def kept(link_id: str) -> tuple:
+        with server.db.read(unscoped="test") as s:
+            link = s.get(Link, link_id)
+            sent = s.scalars(select(LinkSent.itemId).where(LinkSent.linkId == link_id)).all()
+            return (
+                sorted(_items(server, link_id)),
+                sorted(sent),
+                (link.copyPublicKey, link.copyKeyAt and link.copyKeyAt.replace(tzinfo=None)),
+                link.copyKeyById,
+                folders[link_id].exists(),
+            )
+
+    early = EARLIER.replace(tzinfo=None)
+    assert kept(a) == ([], [], (None, None), None, False)
+    assert kept(b) == (["r1", "r2"], ["r1", "r2"], (key["copyPublicKey"], early), admin, True)
