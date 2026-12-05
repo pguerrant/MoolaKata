@@ -417,3 +417,61 @@ Doubts:
   event loop, so a wait there would hold it). If waiting for a running backup to end is
   wanted instead, those two are a `bug:`/walk question, not killed.
 - The stop test reaches `tasks._pool` (private) to join the worker; there is no public join.
+
+## Batch 65
+
+Files: `web/server/tests/test_timezones.py` (4 new tests, one of them the bug's xfail),
+`web/server/tests/test_tokens_found_and_revoked.py` (new, 6 tests: `test_tokens.py` is lane
+27's, notes item 26), `web/server/tests/test_user_zones_entries.py` (new, 1 test in both row
+orders: no file of lane 17's own fitted, notes item 15).
+
+Counts (33): killed 19, standing 0, queued 13, bug 1, still left 0.
+
+Killed: `zone_from` 12, 52 (a TZ or /etc/timezone naming no zone is passed over, to the next
+name or UTC); `_zone` 1 (a UTC name is UTC without reading its file, which in a container holds
+the host's zone: the test puts a folder whose `Etc/UTC` holds Los Angeles first on the zone
+library's search path, restored after); `_offsets_of` 3 (data that is no zone file has no
+offsets: notes 22, the caller's guard is repeated by `zones_of`'s own `[]`, tested directly);
+`make` 20-23 (a token made without an id gets a `Token_` id, whose tail its `mkt_` text carries
+and is found by); `revoke_all` 6, 7, 11 (a password change revokes its user's live tokens alone,
+each deleted at that moment by its user, notes 13a; one revoked earlier keeps its `deletedAt`
+and `deletedById` and isn't counted); `tell_made` 22-24 (the email's whole body, words the user
+reads); `find` 10, 13 (text with a second dot is no token, None rather than an error), 32 (a
+token is dead from its expiry's instant on, `<=`, notes 9: `test_tokens.py`'s instant test
+reads the list's `expired`, not `find`); `chosen` 4 (a hand-made token with `items` "" reads no
+items, notes 22); `user_zones.entries` 3 (live entries oldest first, rows written newest first,
+in both `reverse_unordered_selects` orders). Records through `make_user`, `tokens.make` and
+unscoped sessions, the email through the API; `clock.fix` for the instants. No stubs.
+
+Queued:
+- `moolakata.timezones.x_zone_from__mutmut_10`: equivalent: placeholder text (notes 13b): with no TZ, "XXXX" names no zone and is passed over as "" is.
+- `moolakata.timezones.x_zone_from__mutmut_11`: equivalent: placeholder text (notes 13b): stripping leading "X"s too differs only for a TZ starting with "X", and no zone's name does.
+- `moolakata.timezones.x_zone_from__mutmut_17`: equivalent: placeholder text (notes 13b), as 10, with no /etc/timezone.
+- `moolakata.timezones.x_zone_from__mutmut_18`: equivalent: `named` None is passed over as "" is (`if name and ...`).
+- `moolakata.timezones.x_zone_from__mutmut_19`: equivalent: placeholder text (notes 13b), as 10, with no link.
+- `moolakata.timezones.x_zone_from__mutmut_29`: equivalent: with one `zoneinfo/` every split gives the same; with more, the piece it takes ends in "/" and the original's holds `zoneinfo/`, and no zone's name does either, so both are passed over.
+- `moolakata.timezones.x_zone_from__mutmut_33`: equivalent: as 29.
+- `moolakata.timezones.x_zone_from__mutmut_36`: equivalent: unreadable data as None is skipped as b"" is (`if data and ...`).
+- `moolakata.timezones.x_zone_from__mutmut_37`: equivalent: placeholder text (notes 13b): b"XXXX" is no zone file, so it has no offsets and is skipped as b"" is.
+- `moolakata.tokens.x_make__mutmut_2`: equivalent: `token_urlsafe(None)` takes `secrets.DEFAULT_ENTROPY`, 32 bytes, the same as 32.
+- `moolakata.tokens.x_make__mutmut_3`: mark: tuning value (the secret's 32 random bytes; S10.9.1 says only "its random secret"), notes 14; or name its size in S10.9.1 and pin it.
+- `moolakata.tokens.x_make__mutmut_26`: remove: `make`'s `items if scope == "chosen" else []`: its one caller (`ui/tokens._made`) refuses items on a token for everything at `items` (S10.9.1, R3.11) before calling, so `make` never gets any to drop (notes 7, 13c).
+- `moolakata.tokens.x_find__mutmut_11`: equivalent: no id (Crockford base-32 after its prefix) or secret (URL-safe base-64) holds a dot, so text with a second dot finds no token whichever dot is split at.
+
+Bug:
+- `moolakata.timezones.x_zone_from__mutmut_30`: bug: a link's zone name is read after the first `zoneinfo/` in its target, not the last, so a tzdata tree under a folder itself named zoneinfo names nothing (an alias like US/Pacific comes back as America/Los_Angeles; with its file unreadable, UTC). Test: `test_timezones.py::test_a_links_name_is_what_follows_the_last_zoneinfo_folder` (xfail strict; it XPASSes under the change, so the proof shows 30 killed).
+
+For the area PR (notes 3; killed above, not counted again):
+- remove: `make`'s `token_id or ids.new_id("Token")` default: the one caller always passes the
+  draft's record id (`_token_create`), so 20-23 differ only through the direct test.
+
+Proof: `pguerrant/MoolaKata:47456985785` (run succeeded): killed 20, survived 13; the 19
+counted killed show killed, the 20th is the bug's 30 (its xfail test), and the 13 survivors are
+the 13 queued. A scratch-copy trial showed the same before the proof.
+
+Doubts:
+- `zone_from` 30 as a bug is a corner (tzdata under a path with a second `zoneinfo/` folder); if
+  that shape is ruled impossible, it is `shape:` and the xfail test goes.
+- `_zone` 1's test changes the zone library's search path for its own duration (process-wide,
+  restored in `finally`, the `Etc/UTC` cache entry cleared both sides); safe under xdist's
+  process workers, but it would not be beside threads.
