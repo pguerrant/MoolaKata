@@ -607,3 +607,57 @@ Doubts:
   default kept as a guard, they are `equivalent:`.
 - `parts` and `account_value` are reached by `ui/dashboard.py` (stale, notes 15); the tests
   call `valuation` directly and settle nothing of the dashboard's.
+
+## Batch 69
+
+Files: `web/server/tests/test_washes_recompute.py` (new, 5 tests: no file of lane 17's own
+fitted, notes item 15; the wash-sale tests elsewhere are ledger's, taxes' or people's).
+
+Counts (17): killed 9, standing 0, queued 8, bug 0, still left 0.
+
+Killed: `_recompute` 15, 16, 21 (a household's wash sales are its own: Jane's trades leave
+unrelated Bob's stored wash sale as it was, once, and a buy in an account deleted since, its
+trades kept, replaces nothing; the count returned is of those stored, 0 for a user without
+accounts, 1 for Bob's alone); 60, 61 (a reinvestment within 30 days replaces a loss as a buy
+does, S3.8.1: 2 of 10 disallow $100 of $500); 90 (a loss sale in an IRA is no wash sale, its
+buy back in a brokerage account keeps the $1,550 paid); 85, 88 (`raw=True`: a marriage removed,
+the spouse worked out first, while the other's wash sale on their buy is still stored, sells
+those shares, moved since to another of their accounts, with no part of it: $150 disallowed,
+not $650; the two are worked out in id order, so the test picks "first" by id); `_same` 3 (two
+rounds differing in the lot alone differ; one with no lot sorts beside one with, either order).
+Records through `make_user`, the API (trades, accounts, the marriage and its removal); hand-made
+in unscoped sessions: the share transfer pair (as `test_ledger_imports.py` makes one) and the
+account marked deleted with its trades kept (notes 22, a second guard). `washes.recompute` is
+called directly in an unscoped session to read its count. No stubs.
+
+Queued:
+- `moolakata.washes.x__recompute__mutmut_33`: equivalent: a buy that names an option transaction names the assignment or exercise in its own account (`options` makes the stock trade there), so ids of other accounts' ends never match a household buy.
+- `moolakata.washes.x__recompute__mutmut_34`: equivalent: every buy naming an option transaction names an assignment or exercise (an expiry makes no stock trade; `option-adjust` and bitcoin fees are no buys of a stock or fund), so the kind filter keeps the same ids for every buy read.
+- `moolakata.washes.x__recompute__mutmut_52`: equivalent: buys of other instruments are kept, but losses are looked up only for stocks and funds (`d.instrumentId in classes`), so only the rounds' bound grows.
+- `moolakata.washes.x__recompute__mutmut_123`: equivalent: the bound of rounds, buys + 2, is what the comment shows a chain of deferrals needs at most; + 3 differs only for a household that settles in exactly one more round, which that bound rules out (one that never settles raises either way).
+- `moolakata.washes.x__recompute__mutmut_147`: equivalent: unread text (notes 4): the fault's message, a server error no user reads.
+- `moolakata.washes.x__recompute__mutmut_148`: equivalent: unread text, as 147 ("XX...XX").
+- `moolakata.washes.x__recompute__mutmut_149`: equivalent: unread text, as 147 (upper case).
+- `moolakata.washes.x__same__mutmut_4`: equivalent: differs only for a lot whose id is the placeholder "XXXX" beside one with no lot (notes 13b).
+
+For the area PR (notes 3; killed above, not counted again):
+- remove: `recompute`'s count: every caller (`ui/accounts`, `ui/people`, `ui/wallets`,
+  `ui/transactions`, `ui/options`, `repos/ledger`) calls it as a statement, so 21 (and the
+  count in 15) differ only through the direct test.
+
+Proof: `pguerrant/MoolaKata:47483303124` (run succeeded) on the 9 counted killed alone: killed
+9. The 8 queued were left out of its names (note 20): the round's records show them surviving,
+and a scratch-copy trial showed the same 9 killed and 8 surviving before the proof.
+
+Doubts:
+- A possible bug outside this batch's survivors (no change here shows it, so no xfail was
+  written): a wash sale's deferred loss is lost on shares moved in kind to another account and
+  sold there at a loss. `_recompute` loads ledgers `raw`, so a transfer in's carried lots
+  (`repos/ledger._carried_in`, fixed at load) never take the wash sales the rounds find. Probe
+  (one user, not committed): $500 loss in A, buy back 10 in A (washed, basis $2,050), moved to
+  B, sold there at $1,400 and bought back: the B sale's wash disallows $150, not $650; Positions
+  shows the B sale's realized -$500 and the replacement's cost $1,600 (S3.8.3/S3.8.4 would make
+  it $0 and $2,100). The married test above holds either way (after the removal $150 is right).
+- `_same` 3 is killed by a direct test of the helper's rule; whether two rounds can differ in
+  the lot alone through `_recompute` I didn't settle. If not, it is also a `remove:` note for
+  `lotId` in the key (the `or ""` keeping None sortable would then go too).
