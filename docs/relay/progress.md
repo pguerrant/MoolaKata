@@ -259,3 +259,18 @@ Proof: `pguerrant/MoolaKata:47459028400` (success): killed 36, survived 1. Every
 
 Doubts:
 1. S12.11.2 says the alerts look at once "after any other background task ends but the linked copies' sweeper"; the code also skips `alert-summaries` and `quotes` (its comment: the Watchlist's quotes raise none). Pinned as the code states (28 to 36); the requirement's wording may want those two named beside the sweeper, or the code may want them to ask.
+
+## Batch 47
+
+Files: none (no test written: batch 46's `test_a_tasks_last_run_is_kept_by_its_name_each_run_replacing_the_one_before` in `web/server/tests/test_runtime.py`, already on the branch, catches every change it counts killed).
+
+Counts (7): killed 6, standing 0, queued 1, bug 0, still left 0.
+
+Killed: last_runs 4 to 9 (S13.4: a task's last run reads back whole, its start, end and error each its own; the test's two runs differ in all three, one with an error and one without). Each change was tried first on a scratch copy of runtime.py (notes 1) against that test: all six failed it; change 1 passed the whole file. runtime.py is the same at 849031dd and MojoKata main (notes 25).
+
+Queued:
+- `moolakata.runtime.x_last_runs__mutmut_1`: equivalent: as record_run 1 (batch 46): `TaskRun` is seen `server` (no access view), so a read naming no reason reads it exactly as one naming "runtime: last runs"; `scoping._scope` refuses an unscoped session only for tables with a view.
+
+Proof: `pguerrant/MoolaKata:47463618296` (success): killed 6, survived 1. Every change counted killed shows killed; the 1 survived is the queued one.
+
+Doubts: none.
