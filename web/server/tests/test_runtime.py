@@ -342,3 +342,58 @@ def test_the_certificate_task_loads_a_renewed_one_on_the_listeners_loop(server, 
     server.loop = Loop()
     _task(server, "certificate")
     assert seen == [None, server.loop.call_soon_threadsafe]
+
+
+def test_a_tasks_last_run_is_kept_by_its_name_each_run_replacing_the_one_before(server):
+    """S13.4: each task records its last run and error, which Settings shows: the first run
+    is kept whole, a later one takes its place, its error cleared when it has none."""
+    import datetime as dt
+
+    from moolakata.tasks import TaskRun as Run
+
+    record = runtime.record_run(server)
+    at = dt.datetime(2026, 12, 1, 3, 0, tzinfo=dt.UTC)
+    failed = Run(at, at + dt.timedelta(seconds=40), "TaskError: Tiingo answered 401")
+    record("prices", failed)
+    assert runtime.last_runs(server) == {"prices": failed}
+    later = Run(at + dt.timedelta(hours=2), at + dt.timedelta(hours=2, seconds=5), None)
+    record("prices", later)
+    record("backups", failed)
+    assert runtime.last_runs(server) == {"prices": later, "backups": failed}
+
+
+def test_a_tasks_end_is_told_by_its_name_and_looks_at_the_alerts_unless_it_raises_none(server):
+    """A task's end is told to every stream by its name alone (Settings › Backups and Key
+    storage reload on theirs), and asks the alerts task to look at once (S12.11.2), but for
+    the alerts' own tasks, the linked copies' sweeper and the Watchlist's quotes."""
+    import asyncio
+    import datetime as dt
+
+    from moolakata.events import Event
+    from moolakata.tasks import TaskRun as Run
+
+    record = runtime.record_run(server)
+    server.tasks.register("alerts", lambda ctx: None, None)
+    alerts = server.tasks._tasks["alerts"]
+    at = dt.datetime(2026, 12, 1, 3, 0, tzinfo=dt.UTC)
+
+    async def ended(name):
+        server.events.bind(asyncio.get_running_loop())
+        sub = server.events.subscribe("User_a", "h1")
+        try:
+            alerts.requested = False
+            record(name, Run(at, at, None))
+            told = [sub.queue.get_nowait() for _ in range(sub.queue.qsize())]
+            return told, alerts.requested
+        finally:
+            server.events.unsubscribe(sub)
+
+    for name, looks in (
+        ("backups", True),
+        ("prices", True),
+        ("alerts", False),
+        ("alert-summaries", False),
+        ("linked-copies", False),
+        ("quotes", False),
+    ):
+        assert asyncio.run(ended(name)) == ([Event("task", {"name": name})], looks), name
