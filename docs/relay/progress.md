@@ -382,3 +382,38 @@ Doubts:
   that value is no rule, it is `equivalent:`.
 - `Daily.next_due` 28 is pinned as "the server's times are UTC whatever the machine's zone"
   (the same instant either way; the offset shows in the API's `nextRun`).
+
+## Batch 64
+
+Files: `web/server/tests/test_tasks_runs.py` (new, 6 tests: runs, status and stop; no file of
+lane 17's own fitted, notes item 15), `web/server/tests/test_tasks_schedules_and_limits.py`
+(1 new test: a tick's due time).
+
+Counts (29): killed 28, standing 0, queued 1, bug 0, still left 0.
+
+Killed: `Tasks.status` 13, 14 (the next run is the earlier of the schedule's and the one a run
+asked for; with no schedule, the one asked for), 22-25, 32-35 (already killed by batch 63's
+"registered with its last run" test, which asserts the whole status); `run_now` 4 (a task not
+registered gives False: Backup Now and Refresh Prices refuse on it), 7, 8 (before the tasks
+start, a run asked for waits for the first tick); `_launch` 1 (a launched run shows
+`running` True), 20 (a run's `check` raises `Stopping` once the server stops, recorded "stopped
+when the server stopped"), 21 (already killed by batch 63's shared-limits test); `tick` 2 (a
+tick starts a task due past one still running), 10, 11, 13, 14, 15, 19 (a scheduled task is
+due at its instant, `<=`, counted from its last run, or from start when never run; a task with
+no schedule runs only when asked); `stop` 2-6 (S13.6: stopping returns while a run is still
+going, and a run waiting for a worker never starts). No stubs; the stop test joins the pool's
+workers (`tasks._pool.shutdown(wait=True)`) after the stop, the only way to know nothing is
+left to run.
+
+Queued:
+- `moolakata.tasks.xǁTasksǁstop__mutmut_1`: equivalent: `shutdown(wait=None)` is read as falsy, the same as `wait=False`.
+
+Proof: `pguerrant/MoolaKata:47450069105`, killed 28, survived 1 (the one queued above); every
+killed one as counted. A scratch-copy trial showed the same before the proof.
+
+Doubts:
+- `stop` 3 and 5 (`wait=True`) are killed by "stopping doesn't wait on a run still going",
+  read from S13.6 (the server stops after up to 5 seconds for requests; `stop` runs on the
+  event loop, so a wait there would hold it). If waiting for a running backup to end is
+  wanted instead, those two are a `bug:`/walk question, not killed.
+- The stop test reaches `tasks._pool` (private) to join the worker; there is no public join.
