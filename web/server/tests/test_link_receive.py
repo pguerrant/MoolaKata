@@ -2,13 +2,14 @@
 S11.4, S11.9)."""
 
 import datetime as dt
+import re
 
 import pytest
 from conftest import make_user
 from sqlalchemy import select
 
 from moolakata import clock, ids
-from moolakata.links import changes, client, keys, receive, signing
+from moolakata.links import changes, client, copy, keys, receive, signing
 from moolakata.store.entities.links import Link, LinkedItem, LinkFile
 from moolakata.store.entities.users import User
 
@@ -465,7 +466,6 @@ def test_a_change_taken_names_its_viewers_by_this_servers_own_users_names(server
 def test_an_ended_links_copy_and_what_this_server_knew_of_it_go_and_no_other_links(server):
     """S11.6: ending a link here deletes its copy, the items it brought, what this server
     sent over it, and the copy's access key (S11.9.2); another link keeps all of its own."""
-    from moolakata.links import copy
     from moolakata.store.entities.links import LinkSent
 
     with server.db.read(unscoped="test") as s:
@@ -499,3 +499,176 @@ def test_an_ended_links_copy_and_what_this_server_knew_of_it_go_and_no_other_lin
     early = EARLIER.replace(tzinfo=None)
     assert kept(a) == ([], [], (None, None), None, False)
     assert kept(b) == (["r1", "r2"], ["r1", "r2"], (key["copyPublicKey"], early), admin, True)
+
+
+# ---------- receipts fetched (S11.4, S11.9.6)
+
+
+class Stop(BaseException):
+    """What interrupts a fetch, as a shutdown would: not one of the failures it notes."""
+
+
+def _receipts(srv, link_id: str) -> list[str]:
+    """The files in the link's copy's receipts folder."""
+    d = copy.folder(srv.config.data_dir, link_id) / "receipts"
+    return sorted(p.name for p in d.iterdir()) if d.exists() else []
+
+
+def _peer_files(monkeypatch, answers: dict) -> list[tuple]:
+    """The peer's receipts at `client.iter_file` (the network's edge): each id's sealed bytes,
+    signed, or the failure it raises after its first piece. Returns the calls made, each id
+    with the certificate keys it was fetched over."""
+    calls: list[tuple] = []
+
+    def iter_file(srv, address, peer_key, file_id, digest_out, pins=None):
+        calls.append((file_id, pins))
+        yield b"sealed " + file_id.encode()
+        if isinstance(answers.get(file_id), BaseException):
+            raise answers[file_id]
+        digest_out.append("signed")
+
+    monkeypatch.setattr(client, "iter_file", iter_file)
+    return calls
+
+
+def test_receipts_are_fetched_over_the_pinned_certificate_and_a_failed_one_leaves_nothing(
+    server, monkeypatch
+):
+    """S11.9.6: each receipt a change names is fetched over the certificate keys pinned for
+    the peer and kept sealed as it came under a random name; one that fails partway leaves
+    no file, half-written or whole, and stops none of the others (S11.4), its reason the
+    failure's words, or its kind when it has none."""
+    key = {"copyPublicKey": keys.b64(b"c" * 32), "peerCert": "pin-a", "peerCertNext": "pin-b"}
+    link_id, _ = _link(server, **key)
+    cut = client.LinkError("unreachable", "peer.test didn't answer.")
+    calls = _peer_files(monkeypatch, {"Rcpt_cut": cut, "Rcpt_bare": OSError()})
+    names, failed = receive.fetch_files(server, link_id, ["Rcpt_cut", "Rcpt_ok", "Rcpt_bare"])
+    assert calls == [
+        (fid, frozenset({"pin-a", "pin-b"})) for fid in ("Rcpt_cut", "Rcpt_ok", "Rcpt_bare")
+    ]
+    assert failed == {"Rcpt_cut": "peer.test didn't answer.", "Rcpt_bare": "OSError"}
+    assert list(names) == ["Rcpt_ok"] and re.fullmatch(r"[0-9a-f]+\.mkr", names["Rcpt_ok"])
+    assert _receipts(server, link_id) == [names["Rcpt_ok"]]
+    kept = copy.folder(server.config.data_dir, link_id) / "receipts" / names["Rcpt_ok"]
+    assert kept.read_bytes() == b"sealed Rcpt_ok"
+
+
+def test_no_receipt_is_fetched_for_a_copy_without_its_access_key(server, monkeypatch):
+    """S11.9.6: a copy with no access key yet takes no receipt (it asks for everything once
+    it has one), and with nothing named nothing is fetched."""
+    calls = _peer_files(monkeypatch, {})
+    keyless, _ = _link(server)
+    keyed, _ = _link(server, copyPublicKey=keys.b64(b"c" * 32))
+    assert receive.fetch_files(server, keyless, ["Rcpt_1"]) == ({}, {})
+    assert receive.fetch_files(server, keyed, []) == ({}, {})
+    assert calls == []
+
+
+@pytest.mark.parametrize("started", [False, True], ids=["before-writing", "while-writing"])
+def test_a_fetch_interrupted_leaves_no_file_and_raises_what_interrupted_it(
+    server, monkeypatch, started
+):
+    """S11.9.6.6: a fetch interrupted (a shutdown) before its file was opened, or while it was
+    being written, leaves no file behind, and what interrupted it goes on as itself."""
+    link_id, _ = _link(server, copyPublicKey=keys.b64(b"c" * 32))
+    if started:
+        _peer_files(monkeypatch, {"Rcpt_1": Stop()})
+    else:
+
+        def iter_file(*args, **kwargs):
+            raise Stop()
+
+        monkeypatch.setattr(client, "iter_file", iter_file)
+    with pytest.raises(Stop):
+        receive.fetch_files(server, link_id, ["Rcpt_1"])
+    assert _receipts(server, link_id) == []
+
+
+def _files(srv, link_id: str) -> dict[str, tuple]:
+    """The link's receipts' rows: each id with its tries, why, and whether it has arrived."""
+    with srv.db.read(unscoped="test") as s:
+        return {
+            f.fileId: (f.tries, f.error, f.fileName is not None)
+            for f in s.scalars(select(LinkFile).where(LinkFile.linkId == link_id))
+        }
+
+
+def test_receipts_not_yet_arrived_are_asked_again_the_longest_waiting_first_a_few_at_a_time(
+    server, monkeypatch
+):
+    """S11.4: at an exchange, the link's receipts not yet arrived are asked for again, the
+    longest waiting first, a few at a time, but those already tried in this exchange and those
+    fetched and waiting to be placed; each that comes is kept, each that fails is a try more
+    with its newest reason. Another link's receipts are its own."""
+    monkeypatch.setattr(receive, "MISSING_PER_EXCHANGE", 3)
+    a, _ = _link(server, copyPublicKey=keys.b64(b"c" * 32))
+    b, _ = _link(server, copyPublicKey=keys.b64(b"c" * 32))
+
+    def at(minute: int) -> dt.datetime:
+        return EARLIER + dt.timedelta(minutes=minute)
+
+    with server.db.tx(unscoped="test") as s:
+        # Added neither in the order they were missed nor by id, so only the order asked for
+        # tells which come first.
+        for fid, minute in (("Rcpt_a", 2), ("Rcpt_d", 5), ("Rcpt_c", 1), ("Rcpt_e", 4)):
+            s.add(LinkFile(linkId=a, fileId=fid, missedAt=at(minute), tries=1, error="x"))
+        s.add(LinkFile(linkId=a, fileId="Rcpt_b", missedAt=at(3), tries=1, error="x"))
+        s.add(LinkFile(linkId=a, fileId="Rcpt_tried", missedAt=at(0), tries=1, error="x"))
+        s.add(LinkFile(linkId=a, fileId="Rcpt_kept", missedAt=at(0), fileName="k.mkr"))
+        s.add(LinkFile(linkId=b, fileId="Rcpt_old", missedAt=at(-1), tries=1, error="x"))
+    cut = client.LinkError("unreachable", "peer.test didn't answer.")
+    calls = _peer_files(monkeypatch, {"Rcpt_a": cut})
+    assert receive.fetch_missing(server, a, tried={"Rcpt_tried"}) == 2
+    assert [fid for fid, _ in calls] == ["Rcpt_c", "Rcpt_a", "Rcpt_b"]
+    assert _files(server, a) == {
+        "Rcpt_c": (1, "x", True),
+        "Rcpt_a": (2, "peer.test didn't answer.", False),
+        "Rcpt_b": (1, "x", True),
+        "Rcpt_d": (1, "x", False),
+        "Rcpt_e": (1, "x", False),
+        "Rcpt_tried": (1, "x", False),
+        "Rcpt_kept": (0, None, True),
+    }
+    assert _files(server, b) == {"Rcpt_old": (1, "x", False)}
+
+
+def test_with_no_receipt_left_to_ask_for_those_fetched_are_placed_in_the_open_copy(
+    server, monkeypatch
+):
+    """S11.4: an exchange with no receipt left to ask for still places those fetched after
+    their change in the copy, when it is open, where their rows wait for them; none arrived
+    in this exchange."""
+    from sqlalchemy import insert
+
+    from moolakata.links import copydb
+
+    calls = _peer_files(monkeypatch, {})
+    link_id, _ = _link(server)
+    data_dir = server.config.data_dir
+    public, words, _ = server.copies.create(data_dir, link_id, "User_x", NOW)
+    o = server.copies.unlock(data_dir, link_id, public, " ".join(words), "User_x", NOW)
+    try:
+        with o.engine.begin() as conn:
+            conn.execute(
+                insert(copydb.File).values(
+                    id="Rcpt_1",
+                    itemId="Acct_1",
+                    fileName="",
+                    contentType="",
+                    length=1,
+                    sha256="h",
+                    meta="{}",
+                )
+            )
+        with server.db.tx(unscoped="test") as s:
+            s.add(LinkFile(linkId=link_id, fileId="Rcpt_1", missedAt=EARLIER, fileName="k.mkr"))
+            keys.public_of(s, server.keys.secrets)  # this server's link key, made as it first links
+        assert receive.fetch_missing(server, link_id) == 0
+        assert calls == []
+        with o.engine.connect() as conn:
+            placed = conn.execute(select(copydb.File.c.fileName, copydb.File.c.contentType)).all()
+        # The file itself isn't there, so its type is unknown (S11.9.6.5).
+        assert placed == [("k.mkr", "application/octet-stream")]
+        assert _files(server, link_id) == {}
+    finally:
+        server.copies.release(link_id)
