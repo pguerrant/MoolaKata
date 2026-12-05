@@ -663,3 +663,55 @@ Doubts:
   `lotId` in the key (the `or ""` keeping None sortable would then go too).
 
 Filed: batch 69's doubt 1 is MojoKata/MoolaKata#834; its probe is `test_washes_recompute.py::test_a_deferred_loss_follows_its_shares_moved_in_kind_to_another_account` (xfail strict, citing #834).
+
+## Batch 70
+
+Files: `web/server/tests/test_washes_recompute.py` (10 new tests, a `_trade` helper returning the
+trade's id and a `_two_losses` world; `Lot` imported).
+
+Counts (31): killed 25, standing 0, queued 6, bug 0, still left 0.
+
+Killed: `_round` 20 (shares the sale itself sold never replace it, what is still held of their
+buy does: 5 of 10, $300 of $600, S3.8.2); 15, 104 (a buy whose two parts, split by an earlier
+wash sale, the sale sold whole replaces none of it, and the buy after it does, nearest first: the
+oldest lot's 6 shares, $360, then 4 of the buy's rest, $40 of $60); 41, 42, 44, 83, 84 (another
+buy on the sold lot's day in the same account replaces it: 5 of 10, $250, a `hifo` account so the
+sale takes the $200 lot); 53, 55 (shares moved in with typed lots, none bought, sold at a loss:
+saved, no wash sale); 60, 68, 103 (one share bought back on the 30th day after is washed, $50;
+one bought 31 days before is not), 65 (the 30th day); 69 (a buy another loss used up leaves the
+next nearest: May 28's replaces May 20's loss, June 15's June 1's); 77 (a former spouse's buy
+nearer the sale, after the marriage ended, is passed over for the seller's own, S10.10.4); 78, 81
+(the rest of the sold lot's own buy, nearer, never replaces it; a later buy does); 85, 86, 87 (a
+buy without a lot of its own is the sold lot, by its day and account: notes 22, a hand-made shape,
+its `Lot` row deleted in an unscoped session, since every trade saved makes its lots);
+`for_accounts` 7, 8, 16, 17 (a tax book's wash sales are its sales' from its first day to its
+last, both included: `for_accounts` called directly over `_two_losses`). Records through
+`make_user` and the API (trades, accounts, the marriage with its `toDate`); no stubs.
+
+Queued:
+- `moolakata.washes.x__round__mutmut_6`: equivalent: a ledger's own sale's wash sale with its replacement elsewhere only sets that sale's `adjustment`, which `_round` never reads (it reads `raw_gain`, before it); another account's sale and replacement change nothing in this ledger's replay (its settle event finds no pending part), so the losses found are the same.
+- `moolakata.washes.x__round__mutmut_10`: equivalent: `lot_txn.get(None)` is None, no Lot id being None, as the `else None` gives.
+- `moolakata.washes.x__round__mutmut_12`: equivalent: entries keyed with a None sale or buy are never looked up: a loss always has its sale, and every buy its id.
+- `moolakata.washes.x__round__mutmut_43`: equivalent: as 10, for `own`.
+- `moolakata.washes.x__round__mutmut_59`: equivalent: with no shares left the loop goes on, but every later buy's `take` is min(0, ...) and is passed over, so the same rows come out.
+- `moolakata.washes.x__round__mutmut_67`: equivalent: a buy with no shares left goes on to `take`, min(…, 0, …), which `take <= 0` passes over (a buy's shares left never go below 0: what it covered is at most what it bought).
+
+Proof: `pguerrant/MoolaKata:47487775373` (run succeeded) on the 25 counted killed: killed 25. The
+6 queued were left out of its names (note 20): the round's records show them surviving, and a
+scratch-copy trial showed the same 25 killed and 6 surviving before the proof.
+
+Doubts:
+- `_round` 85, 86, 87 are killed through a hand-made buy without a lot (its `Lot` row deleted):
+  every trade the API, an import, the seed or a transfer saves makes its lots, so the
+  `own is None and …` branch ("the shares that were sold") may be unreachable; kept as a second
+  guard (notes 22). If the shape is ruled impossible, the branch is a `remove:` for the area PR
+  and the test goes.
+- The test of shares moved in (53, 55) passes through the API's whole save; under the change the
+  save fails on `sorted(None)`, so the test sees a failed save rather than a wrong figure.
+
+Lane 17 totals (batches 55 to 70, 526 survivors): killed 393 (one of them local, below),
+standing 12, queued 120, bug 1 (#821), still left 0. Filed from doubts: #834 (xfail test in
+`test_washes_recompute.py`).
+
+Proof pending: memory (notes 23, 28):
+- `moolakata.tasks.xǁTasksǁ__init____mutmut_16` (batch 63)
