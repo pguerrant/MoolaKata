@@ -556,3 +556,54 @@ Doubts:
   positions worked out; killed by pinning the docstrings' rules (asks once per owner; a read
   works a ledger's positions out once a day), as lane 21's doubt 1 on `price_ahead` 6, 9. If
   that is ruled no rule, they are `equivalent:` (or `mark:`), and both tests go.
+
+## Batch 68
+
+Files: `web/server/tests/test_valuation_edges.py` (9 tests, 2 helpers).
+
+Counts (30): killed 21, standing 0, queued 9, bug 0, still left 0.
+
+Killed: `parts` 46, 57, 59, 67, 70, 75 (a brokerage account's parts on a day: its cash named as
+the account, then the option as "option" and the stock as "security", each by its instrument,
+at its value, every one with the account's type); 6, 10, 15, 18 (a loan's one part owes what it
+owed on the day asked, Jan 10, not after Feb 15's payment, with the account's type); 34, 37 (an
+item's part is worth nothing the day before it was acquired, though its cost today);
+`account_value` 4 (an account of no parts, a physical-asset account with no items, is worth a
+`Decimal` 0, notes 9); `intrinsic` 37, 38, 41 (an option's intrinsic value is stale by the
+prices on the day asked, not today's, and by the owner's own: her typed price over a weeks-old
+close leaves it fresh); 26, 27 (an adjusted contract's is stale by its deliverable's prices, not
+its named underlying's); `old_statement` 6, 10 (named by the day given: a quarterly plan's Mar 31
+value is none on Jul 29, Mar 31 from Jul 30, though stale today on both); `price_points` 12 (a
+read keeps each owner's range of points apart: a later range, or another owner, is worked out
+on its own, a typed price counting for its owner alone). Rows hand-made in unscoped sessions,
+and through the API (`_traded`, loan terms, an item) where lots or terms must be replayed. No
+stubs.
+
+Queued:
+- `moolakata.valuation.x_price_points__mutmut_3`: equivalent: `read_once`'s key names only this store of points; no other read uses "points", so any key (None here) keeps the same (as batch 67's `prices` 8).
+- `moolakata.valuation.x_price_points__mutmut_6`: equivalent: as 3 ("XXpointsXX").
+- `moolakata.valuation.x_price_points__mutmut_7`: equivalent: as 3 ("POINTS").
+- `moolakata.valuation.x_price_points__mutmut_31`: remove: `book.get(i, [])`'s default: `_points` answers every id it is asked for (an empty list for one with no price) and every id not yet kept is asked, so each id asked is in `book`; `book[i]` says the same.
+- `moolakata.valuation.x_price_points__mutmut_33`: remove: as 31.
+- `moolakata.valuation.x_series__mutmut_82`: equivalent: a trade on `first` adds a second `(first, positions on first)` beside the one `held` starts with: the same positions, so every day reads the same.
+- `moolakata.valuation.x_series__mutmut_84`: equivalent: as 82, for a snapshot on `first`.
+- `moolakata.washes.x_recompute__mutmut_5`: equivalent: unread text (notes 4): the server session's reason ("XX...XX").
+- `moolakata.washes.x_recompute__mutmut_6`: equivalent: unread text (notes 4), as 5 (upper case).
+
+For the area PR (notes 3; killed above, not counted again):
+- remove: `old_statement`'s `today`: both callers (`alerts`, `ui/dashboard` via `figures.today`)
+  pass `clock.today()`, which `prices` takes for a missing day, so 6 and 10 differ only
+  through the direct test.
+
+Proof: `pguerrant/MoolaKata:47477270376` (run succeeded) on the 21 counted killed alone: killed
+21. The 9 queued were left out of its names (note 20; and `price_points`' key changes are
+reached by every series test, the kind that stopped batch 67's valuation job on memory, note
+28): the round's records show them surviving, and a scratch-copy trial showed the 7 of
+valuation.py surviving beside the same 21 killed.
+
+Doubts:
+- `price_points` 31, 33 as `remove:` rather than `equivalent:`: the default can't be reached
+  (`_points` answers every id asked), so `book[i]` would say it; if the owner prefers the
+  default kept as a guard, they are `equivalent:`.
+- `parts` and `account_value` are reached by `ui/dashboard.py` (stale, notes 15); the tests
+  call `valuation` directly and settle nothing of the dashboard's.
