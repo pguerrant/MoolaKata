@@ -152,3 +152,38 @@ def test_a_reinvestments_other_half_is_none_once_gone_and_none_for_any_other_kin
         with server.db.read(**how) as s:
             assert T._reinvestment_half(s, s.get(Transaction, orphan)) == []
             assert T._reinvestment_half(s, s.get(Transaction, retyped)) == []
+
+
+def test_an_income_row_whose_reinvestment_is_gone_says_so_without_naming_it(server):
+    """S2.4.8: a reinvestment's income row keeps its figures because they are the
+    reinvestment's, and says so naming its holding and day; with the reinvestment gone (the
+    save deletes both together, so the row is made by hand here) it says so naming neither."""
+    c, a = _reinvesting(server)
+    t = add(c, a, "-50.00", "2026-09-04", kind="reinvest", symbol="VXUS", quantity="1",
+            price="50", fees="0")  # fmt: skip
+    with server.db.tx(unscoped="test: a row the save never leaves") as s:
+        s.get(Transaction, t["id"]).mark_deleted(_me(c))
+    items = c.get(f"/ui/api/transactions?account={a}").json()["items"]
+    income = next(x for x in items if x["reinvestmentId"] == t["id"])
+    assert income["figuresFixed"] == (
+        "This came with the reinvestment: change that, and this changes with it."
+    )
+
+
+def test_a_pick_of_a_lot_not_there_is_refused_at_the_lot(server):
+    """S2.3: a sale picks a live lot of its holding. The save finds no such lot first (not
+    found); the pick's own check refuses it too, at the lot."""
+    c, a = _reinvesting(server)
+    me = _me(c)
+    add(c, a, "-50.00", "2026-09-04", kind="buy", symbol="VXUS", quantity="1", price="50",
+        fees="0")  # fmt: skip
+    sale = add(c, a, "55.00", "2026-09-10", kind="sell", symbol="VXUS", quantity="1",
+               price="55", fees="0")  # fmt: skip
+    body = T.LotPickRecord(saleId=sale["id"], lotId=new_id("Lot"), quantity="1")
+    with server.db.tx(user=me) as s:
+        ctx = save.Ctx(s, Caller(s.get(User, me), s, False), None, frozenset())
+        with pytest.raises(Problem) as e:
+            T._pick_checked(ctx, body)
+    assert [(x.field, x.code, x.message) for x in e.value.errors] == [
+        ("lotId", "lot-unknown", "Choose a lot of this holding.")
+    ]

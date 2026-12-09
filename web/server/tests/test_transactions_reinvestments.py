@@ -89,6 +89,25 @@ def test_a_sweeps_reinvested_income_is_interest(server):
     ]
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="walk: a money market fund's reinvested income is an ordinary dividend (#842)",
+)
+def test_a_money_market_funds_reinvested_income_is_an_ordinary_dividend(server):
+    """S2.5: a money market fund pays dividends, so its income reinvested is an ordinary
+    dividend; a sweep's, or a bank money market account's, is interest."""
+    c, a = _reinvesting(server)
+    with server.db.tx(unscoped="test: a money market fund") as s:
+        fund = Instrument(id=ids.new_id("Instr"), symbol="SWVXX", instrumentClass="money-market")
+        s.add(fund)
+    add(c, a, "-12.40", "2026-09-30", kind="reinvest", instrumentId=fund.id, quantity="12.4",
+        price="1", fees="0", dividendType="ordinary")  # fmt: skip
+    assert [r[1:5] for r in _rows(c, a) if r[1] != "deposit"] == [
+        ("dividend", "12.40", "SWVXX", "ordinary"),
+        ("reinvest", "-12.40", "SWVXX", "ordinary"),
+    ]
+
+
 def test_a_reinvestment_is_refused_from_a_cent_in_and_kept_at_none(server):
     """R3.11: the buy is money out, the income what it spent; a cent in would be income below
     none, refused at the amount in its words. One of none is income of none, kept."""
