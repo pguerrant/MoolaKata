@@ -2852,3 +2852,104 @@ def test_who_may_make_a_record_is_its_tables_declaration_else_its_kinds_default(
     assert made(Seen.rule(creates="anyone")) == "anyone"
     assert made(Seen.household("never")) == "never"
     assert [made(Seen("rule")), made(Seen("household"))] == ["code", "code"]
+
+
+def test_a_share_table_grants_its_item_to_one_user_or_group_once_at_a_class(monkeypatch):
+    """schema.md §7.8, S10.3: a shareable kind's `<Table>Share` table is a record under the
+    kind's share prefix, seen as that kind's shares. Its item (`targetId`) and class are never
+    empty; it names exactly one grantee, a user or a group, and holds one live grant of an item
+    to each; it is deleted with its item, user or group (§4.2), keeps who made it, and
+    `includeReceipts` is false unless given (S11.5.1). Its keys are indexed under the names the
+    revisions give them."""
+    from sqlalchemy import Boolean, create_engine
+    from sqlalchemy.exc import IntegrityError
+
+    from moolakata.store.tables import _base, shares
+
+    md = MetaData(naming_convention=_base.NAMING)
+    monkeypatch.setattr(_base, "metadata", md)  # a table of its own, out of the app's schema
+    for parent in ("User", "Group", "AccessClass"):
+        Table(parent, md, Column("id", Text, primary_key=True))
+    thing = Table(
+        "Thing",
+        md,
+        Column("id", Text, primary_key=True),
+        info={"seen": Seen.root("thing", "ThShr")},
+    )
+    share = shares._share_table(thing)
+    assert share.name == "ThingShare"
+    assert md.tables["ThingShare"] is share
+    assert share.info == {"prefix": "ThShr", "softDelete": True, "seen": Seen.shares("thing")}
+    assert isinstance(share.c.includeReceipts.type, Boolean)
+    engine = create_engine("sqlite://")
+    md.create_all(engine)
+    own = ("targetId", "userId", "groupId", "accessClassId", "createdById", "includeReceipts")
+    with engine.begin() as c:
+        # Each of the share's own columns: (type, NOT NULL, default).
+        assert {
+            r.name: (r.type, r.notnull, r.dflt_value)
+            for r in c.execute(text("PRAGMA table_xinfo('ThingShare')"))
+            if r.name in own
+        } == {
+            "targetId": ("TEXT", 1, None),
+            "userId": ("TEXT", 0, None),
+            "groupId": ("TEXT", 0, None),
+            "accessClassId": ("TEXT", 1, None),
+            "createdById": ("TEXT", 0, None),
+            "includeReceipts": ("BOOLEAN", 1, "0"),
+        }
+        assert {
+            (r.table, r[3], r.to, r.on_delete)
+            for r in c.execute(text("PRAGMA foreign_key_list('ThingShare')"))
+        } == {
+            ("Thing", "targetId", "id", "CASCADE"),
+            ("User", "userId", "id", "CASCADE"),
+            ("Group", "groupId", "id", "CASCADE"),
+            ("AccessClass", "accessClassId", "id", "NO ACTION"),
+            ("User", "createdById", "id", "NO ACTION"),
+            ("User", "deletedById", "id", "NO ACTION"),
+        }
+        # Each index made by CREATE INDEX: its columns, whether unique and whether partial.
+        assert {
+            r.name: (
+                [i.name for i in c.execute(text(f"PRAGMA index_info('{r.name}')"))],
+                r.unique,
+                r.partial,
+            )
+            for r in c.execute(text("PRAGMA index_list('ThingShare')"))
+            if r.origin == "c"
+        } == {
+            "ix_ThingShare_userId": (["userId"], 0, 0),
+            "ix_ThingShare_groupId": (["groupId"], 0, 0),
+            "ux_ThingShare_targetId_userId": (["targetId", "userId"], 1, 1),
+            "ux_ThingShare_targetId_groupId": (["targetId", "groupId"], 1, 1),
+        }
+        made = c.scalar(text("SELECT sql FROM sqlite_master WHERE name = 'ThingShare'"))
+        assert 'CONSTRAINT "ck_ThingShare_one_grantee" CHECK' in made
+        c.execute(text("""INSERT INTO "User" (id) VALUES ('u'), ('v')"""))
+        c.execute(text("""INSERT INTO "Group" (id) VALUES ('g')"""))
+        c.execute(text("""INSERT INTO "AccessClass" (id) VALUES ('r')"""))
+        c.execute(text("""INSERT INTO "Thing" (id) VALUES ('t1'), ('t2')"""))
+    insert = text(
+        'INSERT INTO "ThingShare" (id, "targetId", "userId", "groupId", "accessClassId",'
+        " \"createdAt\", \"updatedAt\") VALUES (:id, :t, :u, :g, 'r', '2026-03-02', '2026-03-02')"
+    )
+
+    def grant(n: int, t: str, u: str | None, g: str | None) -> None:
+        with engine.begin() as c:
+            c.execute(insert, {"id": f"ThShr_{n:026d}", "t": t, "u": u, "g": g})
+
+    for n, (t, u, g) in enumerate((("t1", "u", None), ("t1", None, "g"), ("t2", "u", None)), 1):
+        grant(n, t, u, g)
+    with engine.begin() as c:
+        given = c.execute(text('SELECT "includeReceipts" FROM "ThingShare"')).scalars().all()
+        assert given == [0, 0, 0]
+    for t, u, g, refused in (
+        ("t1", "u", "g", "ck_ThingShare_one_grantee"),
+        ("t1", None, None, "ck_ThingShare_one_grantee"),
+        ("t1", "u", None, r"failed: ThingShare\.targetId, ThingShare\.userId\n"),
+        ("t1", None, "g", r"failed: ThingShare\.targetId, ThingShare\.groupId\n"),
+    ):
+        with pytest.raises(IntegrityError, match=refused):
+            grant(9, t, u, g)
+    grant(9, "t1", "v", None)  # another user of the same item
