@@ -8,7 +8,7 @@ import pytest
 from conftest import make_user, sign_in
 from edits import asked, change, edit, make, new_id, remove, saved, share
 from sqlalchemy import update
-from test_accounts import add, new_account
+from test_accounts import _reinvesting, add, new_account
 from test_budgets import setup_budget
 
 from moolakata import clock
@@ -126,3 +126,29 @@ def test_a_sale_with_no_method_of_its_own_is_named_by_its_accounts(server, froze
         "The sale of 3 KO on Mar 2, 2026 picks lots of this trade: its picks go, and it takes"
         " its lots highest cost first."
     )
+
+
+def test_a_reinvestments_other_half_is_none_once_gone_and_none_for_any_other_kind(server):
+    """S2.4.8: deleting either half of a typed reinvestment deletes the other, read from
+    either half: none once that other is deleted, whether the session sees deleted rows or
+    not, and none for a trade that is no reinvestment, though a row names it. The save never
+    leaves either shape (deleting either deletes both, retyping drops the income row); they
+    are made by hand here."""
+    c, a = _reinvesting(server)
+    me = _me(c)
+
+    def reinvested(day: str) -> tuple[str, str]:
+        t = add(c, a, "-50.00", day, kind="reinvest", symbol="VXUS", quantity="1", price="50",
+                fees="0")  # fmt: skip
+        items = c.get(f"/ui/api/transactions?account={a}").json()["items"]
+        return t["id"], next(x["id"] for x in items if x["reinvestmentId"] == t["id"])
+
+    gone, orphan = reinvested("2026-09-04")
+    retyped, _ = reinvested("2026-09-05")
+    with server.db.tx(unscoped="test: rows the save never leaves") as s:
+        s.get(Transaction, gone).mark_deleted(me)
+        s.get(Transaction, retyped).kind = "buy"
+    for how in ({"user": me}, {"unscoped": "test: deleted rows seen"}):
+        with server.db.read(**how) as s:
+            assert T._reinvestment_half(s, s.get(Transaction, orphan)) == []
+            assert T._reinvestment_half(s, s.get(Transaction, retyped)) == []

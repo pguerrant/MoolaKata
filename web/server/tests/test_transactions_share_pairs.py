@@ -9,7 +9,7 @@ from test_accounts import add, new_account
 @pytest.mark.xfail(
     strict=True,
     reason="mutation bug: the side left by a deleted proposed pair isn't proposed with another "
-    "that matches until another shares transfer is made or a file imported",
+    "that matches until another shares transfer is made or a file imported (#848)",
 )
 def test_the_side_left_by_a_deleted_pair_is_proposed_with_another_that_matches(server):
     """S1.7.1: a transfer out and a transfer in of the same shares within days are proposed
