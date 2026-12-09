@@ -170,3 +170,28 @@ Proof: `pguerrant/MoolaKata:48285219898`: killed 7 (every one counted killed), s
 Doubts for the coordinator:
 - `_marriage_days` 12, 14, 26, 27 are counted killed by a direct test of the helper's docstring rule (notes 2, 3); through its one caller no answer differs, so the line beside them is `equivalent:` rather than `remove:` or `shape:`: nothing in it is removable without the helper stating less than its docstring.
 - `issues` 77 pins that an option expiring today is not yet listed (it may still be exercised that day); if the owner wants it listed on its expiry day, the test's first case becomes an xfail.
+
+## Batch 24
+
+`ui/transactions.py`, 6 survivors in 3 functions (the staged 6 of the fresh run, dongryphon 47448452646, at 849031dd). Note 25: `shape`, `_picks_dropped` and `_live_lots` are the same at 849031dd, MojoKata main 45edfe7c and the branch's head (#800 changed only `_txn_create`, `_txn_update` and the new `_stays_given`). Stale: rerun: none.
+
+Files: new `web/server/tests/test_transactions_picks.py` (imports `donate`, `org` from `test_giving.py` and `lots_on`, `save_picks`, `trade` from `test_taxpanels.py`, adding nothing to them).
+
+Counts: killed 2, standing 1, queued 3, bug 0, still left 0 (6).
+
+Killed (scratch-copy trial: both killed; unchanged copy passes, broken copy fails):
+- `shape` 46: a gift of shares from a lot (S9.6) takes the lot by a pick of its own, but its transfer-out lists no picks; only a sale does (real flow: buy, sell with picks, donate from a lot).
+- `shape` 43: a sale's picks are listed in the order made (by id), the later lot picked first, in both row orders (`reverse_unordered_selects`, note 16a).
+
+Standing:
+- `x_shape__mutmut_47`: standing: filter (`LotPick.deleted`; every caller of `shape` passes the reader's user session, `db.read(user=)` / `db.tx(user=)` or a save's `ctx.s`; LotPick is a child view of live rows, as batch 19's `_picks_dropped` 8).
+
+Queued:
+- `x__picks_dropped__mutmut_10`: equivalent: LotPick has one foreign key to Lot, so the join's inferred on-clause is the one written (as batch 19's `_picks_dropped` 12).
+- `x__live_lots__mutmut_4`, `x__live_lots__mutmut_6`: equivalent: every record table is stored by id (`sqlite_with_rowid=False`), and SQLite's sort leaves a tie in the order scanned (`reverse_unordered_selects` doesn't touch a query with ORDER BY), so a trade's lots of one day come by id with or without `Lot.id` (tried with four same-day lots stored in an unscoped and read in a user session, both pragma settings: unchanged). `order_by(x, None)` drops the None. `test_a_trades_live_lots_come_oldest_first_then_in_the_order_made` pins the order the code states (note 16a) all the same.
+
+Proof: `pguerrant/MoolaKata:48291834453`: killed 2 (every one counted killed), survived 1 (`shape` 47, standing: filter), not run 3 (`_picks_dropped` 10, `_live_lots` 4, 6: none counted killed, so nothing waits on them).
+
+Doubts for the coordinator:
+- `shape` 46 pins that a gift's transfer-out lists no picks, as the code states (`picks` is "a sale's lots, picked"; the dialog edits a sale's picks, and a gift's lot is the gift's). If the owner wants a gift's lot shown on its transaction, the test's `("transfer-out", [])` becomes an xfail.
+- `_live_lots` 4, 6 are `equivalent:` only because of how SQLite stores and sorts records; the code states the tie-break, so I kept the test that pins the order even though it kills neither.
