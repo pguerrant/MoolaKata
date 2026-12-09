@@ -148,3 +148,24 @@ Doubts:
 1. As batch 28's doubt 2: `exception` runs at import (table declarations), yet it is a plain function a test calls, so a direct test kills its changes in force; no `# pragma: no mutate`, nothing counted standing.
 2. `_25` is queued `equivalent:` rather than killed by pinning `id` as the first column: say if you'd rather pin the order (every revision writes `id` first, but nothing compares the order).
 3. No `exception(...)` in `src/` passes `**kw`; unlike `record_21`/`pairs_11`, the `**kw` here carries `exception`'s own `sqlite_with_rowid` default, so its changes (`_49`, `_51`, `_53`–`_55`, `_63`) are killed, and no `remove:` is queued for it.
+
+## Batch 31
+
+Files: `web/server/tests/test_store.py` (2 tests: `test_a_unique_index_ignores_deleted_records_under_the_name_the_revisions_give_it`, `test_who_may_make_a_record_is_its_tables_declaration_else_its_kinds_default`). `unique_live` called at test time on a hand-made soft-deleting table in a fresh `MetaData` (two indexes: one named for its two columns, one given a name), created in an in-memory SQLite and judged by SQLite (`PRAGMA index_list` unique and partial, `index_info` columns, a live duplicate refused by each index, a deleted row's values free again); `creates_of` called on tables declaring each kind of `Seen`. No stubs.
+
+Counts: killed 31, standing 0, queued 4, bug 0, still left 0 (35).
+
+Queued:
+- `moolakata.store.tables._base.x_unique_live__mutmut_14`: equivalent: `text("not deleted")`: SQLite reads keywords in any case, so the same partial index (as batch 26's `check_database_5`, note 18).
+- `moolakata.store.tables._base.x_unique_live__mutmut_15`: equivalent: `text("NOT DELETED")`: SQLite reads identifiers in any case too, so `DELETED` is the `deleted` column: the same index.
+- `moolakata.store.tables._base.x_creates_of__mutmut_20`: shape: `how.key or ""` differs only for a child with no key, which no table declares (`Seen.child` takes the key, and `schema_check` refuses a child whose key is no NOT NULL foreign key); making the key required for a child lets the `or ""` go.
+- `moolakata.store.tables._base.x_creates_of__mutmut_45`: equivalent: without its `"relation"` entry a relation takes the default, the same `"code"`.
+
+Killed, with a line for the owner (note 3):
+- `creates_of`'s default (`_6`, `_8`, `_48`, `_49`) is killed by a direct test (a rule or household `Seen` declared without `creates` is made by its own code), but no table reaches it: `Seen.rule` defaults `creates` to `"code"` and `Seen.household` requires one, and the relation has its own entry. shape: making `creates` required for those kinds (or dropping the relation's entry, or the default) leaves one of the two.
+
+Proof: `pguerrant/MoolaKata:48238528193`: killed 31, survived 2, not run 2 (`creates_of_20`, `_45`, both queued; the four queued in all). A scratch-copy trial of all 35 (the change swapped into `_base` after import, as under mutmut; the unchanged functions passed and a deliberately broken one failed first) gave the same split beforehand.
+
+Doubts:
+1. As batches 27 and 28: the index name `ux_<Table>_<columns>` is pinned (`_1`, `_4`, `_8`, `_10` killed) since every revision creates the index under that name (`test_0078_...` reads `ux_User_username` back from a migrated database); with no name SQLAlchemy would name it `ix_<Table>_<columns>` from `NAMING`, drifting from the revisions.
+2. As batch 28's doubt 2: `unique_live` runs at import (table declarations), yet it is a plain function a test calls, so a direct test kills its changes in force; no `# pragma: no mutate`, nothing counted standing.
