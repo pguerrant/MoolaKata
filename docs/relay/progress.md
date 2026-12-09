@@ -108,7 +108,7 @@ Doubts for the coordinator: none.
 
 Files: `web/server/tests/test_tax_dependents_rules.py`; new `test_taxes_panels_reviews.py` and `test_taxes_panels_figures.py` (they import lane 23's helpers `db`, `_user`, `_acct`, `_book`, `_txn` from `test_taxpanels_savings.py` and `jane`, `short_sale` from `test_taxpanels_sales.py`, adding nothing to those files).
 
-Counts: killed 22, standing 0, queued 13, bug 2, still left 0 (37).
+Counts: killed 22, standing 0, queued 12, bug 3, still left 0 (37).
 
 Killed (scratch-copy trial: all 22 killed, each also with the xfail test left out; unchanged copy passes, broken copy fails):
 - `listed` 85: a joint book's children and grandchildren are listed oldest first (bea, dan, Cal), not by name (S10.10.7).
@@ -135,15 +135,38 @@ Queued:
 - `x__option_reviews__mutmut_134`: equivalent: the sale's own trade is of its instrument, and a sell that day of another stock is reached only through an option on another underlying, which `options_on([inst.id])` never offers (an adjusted contract on XYZ delivering only another stock is the one exception, and adjustment moves the underlying with the deliverable).
 - `x_retirement__mutmut_205`: equivalent: `amounts` is empty there (only the HSA branch, exclusive of it, adds), so `=` and `+=` give the same list.
 - `x_retirement__mutmut_309`, `xǁIssueǁ__post_init____mutmut_7`: remove: the `if amounts else note` / `if w.amounts else shown`: the API's `SaidText` sends a Said naming no amount as its text, and the export's `plain()` writes it the same, so a Said with no amounts is never seen apart from the str.
-- `x_roth_allowed__mutmut_1`: equivalent: at a MAGI exactly at the phase-out's start the cut is the whole limit, so both answer the limit for any limit that is a multiple of $10, as every year's IRS figure is (see doubts).
 - `x_deductions__mutmut_85`: equivalent: every amount's transaction is one of the year's counted rows (`by_id`; a loan payment counted only in the year, from its own account's rows) or None, so receipt links of other transactions are never asked about.
 
 Bug:
-- `x__option_reviews__mutmut_117`, `x__option_reviews__mutmut_119`: bug: a short sale's loss covered through a call exercised is flagged `through-option` with its own cover as the replacement (S3.8.2, S3.8.5.4, S3.8.5.5: the cover closes it, and the option whose end made it is the trade itself). Shown in the real flow too (a call assigned with none held, then a call bought and exercised: the panel's review names the cover's own day). Because the through-option check finds the cover first, the `Transaction.id == r.saleId` half of the short branch is never reached, which is why these survive. Test `test_a_short_covered_through_a_call_exercised_is_not_its_own_replacement` (xfail strict) in `test_taxes_panels_reviews.py`; once fixed, it also pins the `made` clause (the call bought within 30 days stays the trade's own).
+- `x__option_reviews__mutmut_117`, `x__option_reviews__mutmut_119`: bug: a short sale's loss covered through a call exercised is flagged `through-option` with its own cover as the replacement (S3.8.2, S3.8.5.4, S3.8.5.5: the cover closes it, and the option whose end made it is the trade itself). Shown in the real flow too (a call assigned with none held, then a call bought and exercised: the panel's review names the cover's own day). Because the through-option check finds the cover first, the `Transaction.id == r.saleId` half of the short branch is never reached, which is why these survive. Test `test_a_short_covered_through_a_call_exercised_is_not_its_own_replacement` (xfail strict, its reason citing #854 from batch 23) in `test_taxes_panels_reviews.py`; once fixed, it also pins the `made` clause (the call bought within 30 days stays the trade's own).
+- `x_roth_allowed__mutmut_1`: bug: a limit not a multiple of $10 is raised past itself (7,505 allows 7,510 at and just inside the phase-out's start); IRS worksheet 2-2 never allows more than the limit, as the change (`<=`) does at the start (#855; moved from `equivalent:` in batch 23). Test `test_a_roth_iras_amount_allowed_never_exceeds_its_limit` (xfail strict) in `test_taxes_panels_figures.py`, written in batch 23.
 
 Proof: `pguerrant/MoolaKata:48275426299`: killed 22 (every one counted killed), survived 15 (the queued and bug ones).
 
 Doubts for the coordinator:
-- `roth_allowed` 1 as `equivalent:` holds for every shipped limit; an admin's correction to a limit not a multiple of $10 would differ, and there IRS worksheet 2-2 (line 3: zero or less, the full amount) agrees with the change (`<=`), not the code (which raises the whole limit to the next $10, past it). If the owner wants that pinned, it is a `bug:` with an xfail at `limit=7505`.
+- (Settled: `bug:`, #855.) `roth_allowed` 1 as `equivalent:` holds for every shipped limit; an admin's correction to a limit not a multiple of $10 would differ, and there IRS worksheet 2-2 (line 3: zero or less, the full amount) agrees with the change (`<=`), not the code (which raises the whole limit to the next $10, past it). If the owner wants that pinned, it is a `bug:` with an xfail at `limit=7505`.
 - Lane 23's existing `test_a_short_sales_review_names_the_nearest_other_and_only_a_loss_is_flagged` has its nearest other short sale also the earliest, which is why `_short_reviews` 30 and 32 survived; mine adds the case where they differ.
 - The two API tests (`form_8949` 27, `_short_reviews` 12) take about 1.5 s each on the shared machine, as lane 23's panel tests do; everything else writes rows straight into the store.
+
+## Batch 23
+
+`taxes/panels.py`, 9 survivors in 3 functions, from the re-run of the stale modules at 849031dd. Note 25: the module is the same at 849031dd, MojoKata main 45edfe7c and the branch's head. Stale: rerun: none.
+
+Files: new `web/server/tests/test_taxes_panels_issues.py`; `test_taxes_panels_reviews.py`, `test_taxes_panels_figures.py`. Outside the counts, from the coordinator: the short-cover xfail's reason cites #854; `test_a_roth_iras_amount_allowed_never_exceeds_its_limit` (xfail strict, #855) in `test_taxes_panels_figures.py`, with batch 22's `roth_allowed` 1 moved to `bug:` there (batch 22's counts now queued 12, bug 3).
+
+Counts: killed 7, standing 0, queued 2, bug 0, still left 0 (9).
+
+Killed (scratch-copy trial: all 7 killed; unchanged copy passes, broken copy fails):
+- `issues` 75, 76, 77: an option still held whose expiry falls in the book's year, its first and last days included, and before today is listed `option-unresolved`; one expiring today, or the year before or after, is not (direct `issues`, rows written into the store, clock fixed at Dec 31 and Jan 5).
+- `_marriage_days` 12, 14, 26, 27: the days in the year a marriage between the two users began, Jan 1 and Dec 31 included (Ann and Bob married again on Dec 31); Bob's marriage to Cat (Bob its person1) adds no day (direct test of the helper, notes 2 and 3), plus the line below.
+
+Queued:
+- `x_issues__mutmut_274`: equivalent: a transfer-in with no transferId reads `s.get(Transaction, None)`, which answers None (with an SAWarning nothing reads), and `oa is not None` passes it over, so no issue differs.
+- `x_differs_from_filed__mutmut_21`: equivalent: `off` is non-empty there (returned above when empty), so the sum is a Decimal either way.
+- (beside killed `_marriage_days` 12, 14, 26, 27) equivalent through `spouse_accounts`: it tries the year's first and last days anyway, and any day a confirmed marriage of the two holds in the year is the first or its own start, so a start on Jan 1 or Dec 31, or another marriage's day added, never changes who is a spouse; only the helper's own answer differs.
+
+Proof: `pguerrant/MoolaKata:48285219898`: killed 7 (every one counted killed), survived 2 (the queued ones).
+
+Doubts for the coordinator:
+- `_marriage_days` 12, 14, 26, 27 are counted killed by a direct test of the helper's docstring rule (notes 2, 3); through its one caller no answer differs, so the line beside them is `equivalent:` rather than `remove:` or `shape:`: nothing in it is removable without the helper stating less than its docstring.
+- `issues` 77 pins that an option expiring today is not yet listed (it may still be exercised that day); if the owner wants it listed on its expiry day, the test's first case becomes an xfail.
