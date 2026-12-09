@@ -1,4 +1,4 @@
-# Relay brief: settling mutation survivors, lane 23
+# Relay brief: settling mutation survivors, lane 28
 
 Temporary: `docs/relay/` is deleted before this lane's pull request opens. Read this whole
 brief, then `docs/relay/progress.md`, then your batch file. Nothing else from earlier agents.
@@ -9,12 +9,12 @@ H1.29 (#644), the hardening sweep's mutation round. The round's full run left su
 to the server's code that no test notices (`docs/mutation-testing.md`; the `mutation` skill,
 *Settling a survivor*, read it). Five lanes settle the survivors of the areas that ran completely
 or nearly so, overnight, while the owner is away; their questions wait for the owner's walk in
-the morning. This lane: areas ledger and taxes (all their modules but the stale ones), branch `h1-29-lane-23`, proofs on `dongryphon/MoolaKata`.
+the morning. This lane: the re-run modules of ledger and taxes split off lane 23 (batches 19 to 25: `ui/transactions.py`, `taxes/dependents.py`, `taxes/panels.py`; lane 23 keeps 5 to 18), branch `h1-29-lane-28`, proofs on `pguerrant/MoolaKata`.
 
 Batches are whole functions, about 40 survivors each, a function with more being a batch of its
 own. Your batch is `docs/relay/batch-N.txt` (one survivor a line: name, module, function, line,
 the lines it removed and added) and its bare names in `batch-N.names`. Its first lines name
-where its items came from. The code at the head of `h1-29-lane-23` is the code they were taken from
+where its items came from. The code at the head of `h1-29-lane-28` is the code they were taken from
 (the round's records; `docs/hardening/mutation/survivors/`).
 
 ## The rule
@@ -80,8 +80,8 @@ Hints:
    branch to the lane's proof repository and run the proof helper, as a background command
    whose own completion you wait for (never a loop over the process list):
    ```sh
-   git push git@github.com:dongryphon/MoolaKata.git HEAD:h1-29-lane-23        # -c protocol.version=0 if it hangs; fast-forward only, never force
-   python3 /tmp/claude-1000/-home-dev-kata-MoolaKata/0b56cdc9-27c1-47be-b3ed-eb9c4ac1977f/scratchpad/lanes/prove.py dongryphon/MoolaKata h1-29-lane-23 docs/relay/batch-N.names
+   git push git@github.com:pguerrant/MoolaKata.git HEAD:h1-29-lane-28        # -c protocol.version=0 if it hangs; fast-forward only, never force
+   python3 /tmp/claude-1000/-home-dev-kata-MoolaKata/0b56cdc9-27c1-47be-b3ed-eb9c4ac1977f/scratchpad/lanes/prove.py pguerrant/MoolaKata h1-29-lane-28 docs/relay/batch-N.names
    ```
    It takes 30 to 60 minutes (CI's test map and mutmut's setup) and prints each change's outcome
    and the counts. Every survivor you count **killed** must show killed (or timeout). If some you
@@ -91,17 +91,17 @@ Hints:
 
 ## Commit and report
 
-1. Commit on `h1-29-lane-23` (never another branch, never amend or rebase, never push anywhere but
-   `dongryphon/MoolaKata` `h1-29-lane-23` as above), with only your files. Message: the rule the tests pin, as it is
+1. Commit on `h1-29-lane-28` (never another branch, never amend or rebase, never push anywhere but
+   `pguerrant/MoolaKata` `h1-29-lane-28` as above), with only your files. Message: the rule the tests pin, as it is
    now (e.g. "A wedding plan's date is its person's wedding, and none without a person"), then a
-   blank line, `H1.29 (#644), lane 23 batch N`, a blank line, and
+   blank line, `H1.29 (#644), lane 28 batch N`, a blank line, and
    `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Let git sign it (never set user.*,
    never --no-gpg-sign or commit.gpgsign=false); if signing fails, stop and report.
 2. Append to `docs/relay/progress.md`, under `## Batch N`: the files you touched; the counts
    (killed, standing, queued, bug, still left; they sum to the batch's size); each standing,
-   queued, bug and still-left item's name and its one line; the proof's run (`dongryphon/MoolaKata:<id>`) and its
+   queued, bug and still-left item's name and its one line; the proof's run (`pguerrant/MoolaKata:<id>`) and its
    counts; then your doubts for the coordinator. Commit that too (same message style, subject
-   "Lane 23 batch N: progress"), and push it to `dongryphon/MoolaKata` `h1-29-lane-23`.
+   "Lane 28 batch N: progress"), and push it to `pguerrant/MoolaKata` `h1-29-lane-28`.
 3. Your final message to the coordinator: the commit hashes, the counts, the proof run, the
    doubts. Short; the progress file holds the detail.
 
