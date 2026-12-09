@@ -2777,3 +2777,78 @@ def test_an_exception_table_is_its_own_columns_and_with_a_prefix_a_records_id_an
     for bad in ("Gne_" + "0" * 25, "Gne_" + "0" * 27, "Gnx_" + "0" * 26):
         with pytest.raises(IntegrityError, match="ck_Gone_id"), engine.begin() as c:
             c.execute(insert, {"id": bad})
+
+
+def test_a_unique_index_ignores_deleted_records_under_the_name_the_revisions_give_it():
+    """schema.md §4.3: uniqueness ignores deleted records: the index is unique and partial,
+    `WHERE NOT deleted`, so a deleted value can be used again. It covers the columns given and
+    is named as every revision creates it, `ux_<Table>_<columns>`, unless a name is given."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.exc import IntegrityError
+
+    from moolakata.store.tables import _base
+
+    md = MetaData(naming_convention=_base.NAMING)
+    Table("User", md, Column("id", Text, primary_key=True))
+    thing = Table(
+        "Thing",
+        md,
+        Column("id", Text, primary_key=True),
+        *(Column(c, Text) for c in "abc"),
+        *_base.soft_delete("Thing"),
+    )
+    pair = _base.unique_live(thing, "a", "b")
+    named = _base.unique_live(thing, "c", name="ux_Thing_own")
+    assert (pair.name, named.name) == ("ux_Thing_a_b", "ux_Thing_own")
+    assert thing.indexes == {pair, named}
+    engine = create_engine("sqlite://")
+    md.create_all(engine)
+    insert = text('INSERT INTO "Thing" (id, a, b, c, "deletedAt") VALUES (:id, :a, :b, :c, :gone)')
+    with engine.begin() as c:
+        # (name, unique, partial) of each index made by CREATE INDEX, and the columns of each.
+        assert sorted(
+            (r.name, r.unique, r.partial)
+            for r in c.execute(text("PRAGMA index_list('Thing')"))
+            if r.origin == "c"
+        ) == [("ux_Thing_a_b", 1, 1), ("ux_Thing_own", 1, 1)]
+        assert [
+            [r.name for r in c.execute(text(f"PRAGMA index_info('{i}')"))]
+            for i in ("ux_Thing_a_b", "ux_Thing_own")
+        ] == [["a", "b"], ["c"]]
+        c.execute(insert, {"id": "1", "a": "x", "b": "y", "c": "1", "gone": None})
+    for row, columns in (
+        ({"id": "2", "a": "x", "b": "y", "c": "2"}, r"failed: Thing\.a, Thing\.b\n"),
+        ({"id": "2", "a": "x", "b": "z", "c": "1"}, r"failed: Thing\.c\n"),
+    ):
+        with pytest.raises(IntegrityError, match=columns), engine.begin() as c:
+            c.execute(insert, {**row, "gone": None})
+    with engine.begin() as c:
+        c.execute(text("""UPDATE "Thing" SET "deletedAt" = '2026-03-02' WHERE id = '1'"""))
+        # The deleted row's values are free again, and a second deleted one takes them too.
+        c.execute(insert, {"id": "2", "a": "x", "b": "y", "c": "1", "gone": None})
+        c.execute(insert, {"id": "3", "a": "x", "b": "y", "c": "1", "gone": "2026-03-03"})
+        assert c.execute(text('SELECT count(*) FROM "Thing"')).scalar_one() == 3
+
+
+def test_who_may_make_a_record_is_its_tables_declaration_else_its_kinds_default():
+    """schema.md §7.9: a table's own `creates` wins; else a root is made by anyone signed in,
+    a child with what changing it asks of the parent its key names, a share with `shareable`
+    on its item, a per-user row as the caller's own, admin data by admins, the server's own
+    by nobody, and a relation, or a kind with no default of its own, by its own code."""
+    from moolakata.store.tables._base import Via, creates_of
+
+    def made(seen: Seen):
+        return creates_of(Table("Thing", MetaData(), info={"seen": seen}))
+
+    assert made(Seen.root("account", "AcShr")) == "anyone"
+    assert made(Seen.child("accountId", "configurable")) == Via("accountId", "configurable")
+    assert made(Seen.child("accountId", creates="own")) == "own"
+    assert made(Seen.shares("account")) == Via("targetId", "shareable")
+    assert made(Seen.per_user("userId")) == "own"
+    assert made(Seen.admin()) == "admin"
+    assert made(Seen.server()) == "never"
+    assert made(Seen.relation()) == "code"
+    assert made(Seen.rule()) == "code"
+    assert made(Seen.rule(creates="anyone")) == "anyone"
+    assert made(Seen.household("never")) == "never"
+    assert [made(Seen("rule")), made(Seen("household"))] == ["code", "code"]
