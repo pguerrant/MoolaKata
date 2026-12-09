@@ -267,3 +267,41 @@ Proof: `pguerrant/MoolaKata:48347456077`: killed 40. A scratch-copy trial of all
 
 Doubts:
 1. Plain fields like the payee and memo survived the run, so no test the run gave `_add_row` read them (why not, unchecked: the import tests mostly upload a file through a job). Settled by a direct call, which reaches every change in this process, not as `process:`.
+
+## Batch 43
+
+Store's re-run `repos/ledger.py` (note 42); `_held_one_way` (8), `_stock_legs` (6), `_settle` (26), 40 survivors. The branch's `repos/ledger.py` is the same as 242f5840 (note 25).
+
+Files (new, one per function, note 42):
+- `web/server/tests/test_repos_ledger_held_one_way.py` (4 tests: `test_a_files_buy_to_open_meeting_its_contract_held_short_refuses_the_file`, `test_a_files_sell_to_open_meeting_its_contract_held_long_refuses_the_file`, `test_a_file_is_refused_only_for_what_it_leaves_meeting_the_other_way`, `test_an_option_the_file_names_that_is_no_contract_isnt_held_one_way`): files imported through `ledger.apply_import` (a `ParsedFile`, as `test_ledger_imports.py` does); the refusal's whole text; the account's earlier conflict written with `ledger._add_row` on a hand-made import.
+- `web/server/tests/test_repos_ledger_stock_legs.py` (1 test: `test_an_options_end_takes_the_stock_trade_it_names_else_one_of_its_shares_that_day`): `_stock_legs` called directly (note 2) on real contracts (`options.contract`).
+- `web/server/tests/test_repos_ledger_settle.py` (3 tests: `test_an_options_end_is_settled_with_the_brokers_stock_trade_its_cash_fees_and_id`, `test_an_exercise_the_file_doesnt_describe_is_a_warning_and_its_trade_kept_as_the_files`, and the bug's xfail `test_an_options_end_the_account_doesnt_hold_is_named_as_people_read_its_contract`): files imported through `apply_import`; every field of each end and stock trade made, the lot's basis, the contracts left.
+
+No stubs. Note 36: no test of this lane states behaviour a walk decision changes.
+
+Counts: killed 28, standing 0, queued 11, bug 1, still left 0 (40).
+
+Queued:
+- `moolakata.store.repos.ledger.x__held_one_way__mutmut_19`: equivalent: `was` worked out when nothing meets the other way leaves `new` empty either way; only the work differs.
+- `moolakata.store.repos.ledger.x__stock_legs__mutmut_19`: equivalent: `by_fit.get(None)` (or `get("")`) is None: `by_fit` holds only rows with an id.
+- `moolakata.store.repos.ledger.x__stock_legs__mutmut_23`: equivalent: `instruments.get(None)` is None: a file's securities are keyed by their own non-empty keys.
+- `moolakata.store.repos.ledger.x__settle__mutmut_3`: equivalent: as `_stock_legs_23`.
+- `moolakata.store.repos.ledger.x__settle__mutmut_19`: remove: the Problem raised in `_settle` is caught at once and only its detail read; its status and code nothing reads (note 39's pattern: the warning's words in place of the raise).
+- `moolakata.store.repos.ledger.x__settle__mutmut_20`: remove: as `_19` (the code).
+- `moolakata.store.repos.ledger.x__settle__mutmut_25`: remove: as `_19` (the status).
+- `moolakata.store.repos.ledger.x__settle__mutmut_26`: remove: as `_19` (the code).
+- `moolakata.store.repos.ledger.x__settle__mutmut_27`: remove: as `_19` (the code).
+- `moolakata.store.repos.ledger.x__settle__mutmut_104`: equivalent: `or diff` only adds a sale with a difference, and a sale makes no lot (`options.settle` makes one for a buy alone), so the lot read is None; a buy with no difference takes 0 off its basis.
+- `moolakata.store.repos.ledger.x__settle__mutmut_113`: remove: `options.settle` always makes a buy's lot, with a basis (`cash - extra_part`), so neither half of the guard is ever false.
+
+Bug:
+- `moolakata.store.repos.ledger.x__settle__mutmut_54`: bug: an option's end that can't be settled is named in the import's warning by its stored symbol, `AAPL 18DEC26 250 C expired on …`, not as the server's words name a contract (S2.1, `options.shown`; the warning beside it, "its stock trade was imported before", uses `shown`). Test `test_repos_ledger_settle.py::test_an_options_end_the_account_doesnt_hold_is_named_as_people_read_its_contract` (xfail strict); it kills `_54` once fixed.
+
+Killed (28): the refusal's words "bought"/"sold" by the trade's kind (`held_one_way_35`, `_37`, `_38`, `_40`, `_41`); a file refused only for what it leaves meeting the other way, not a conflict the account had before (`_18`); only a contract held one way (`_3`); a RELFITID naming no stock trade takes nothing (`stock_legs_2`), a fallback trade that day only (`_51`), one end each (`_53`), none found none (`_48`); the exercise's warning words (`settle_16`, `_17`); the end and stock trade made by who imported it (`_33`), the file's contracts, not all held (`_38`, `_45`); the kept trade of an unsettled end by who imported it, on its instrument, with its lot (`_67`, `_70`, `_77`); a sale's broker trade taken too (`_89`, `_90`); an end without a broker trade at the strike (`_91`); the broker trade's fees, 0 for none (`_97`–`_100`, `_102`), and its import (`_103`).
+
+Proof: `pguerrant/MoolaKata:48360085722`: killed 28, survived 12 (the 11 queued and the bug's `_54`). A scratch-copy trial of all 40 (the unchanged module passed and a deliberately broken one failed first) gave the same split beforehand.
+
+Doubts:
+1. `held_one_way_3` is killed by a test that an option the file names without an OCC ticker (no contract, kept by its name, as `test_ledger_imports.py` pins) is taken when traded to open both ways: S3.2 says a *contract* is held one way, and the code's filter says so. If such an option should be held one way too, that test becomes a bug's xfail and `_3` its bug.
+2. `held_one_way_18` is killed with a conflict the account already holds, written with `_add_row` (as rows kept from before the rule); whether such rows can arise today (a deleted close leaving a later open meeting the other way) is unchecked. If not, a `shape:` line goes beside it (note 3).
+3. An assignment or exercise settled without a broker trade in the file makes its stock trade with no `importId` (only the end gets one; with a broker trade, `_settle` sets it). The test reads it through `optionTransactionId` and doesn't pin that; say if the trade should carry the import.
