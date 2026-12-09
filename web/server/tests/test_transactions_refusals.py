@@ -1,6 +1,7 @@
 """A transaction's typed values refused in their own words (requirements S1.9.3, S2.1)."""
 
 import datetime as dt
+from decimal import Decimal as D
 
 import pytest
 from conftest import make_user, sign_in
@@ -8,7 +9,8 @@ from edits import make
 from test_accounts import new_account
 from test_loans_routes import _mortgage_and_checking, _refused_at
 
-from moolakata import clock
+from moolakata import clock, ids
+from moolakata.store.entities.accounts import Loan
 
 T0 = dt.datetime(2026, 10, 13, 12, tzinfo=dt.UTC)
 
@@ -45,3 +47,15 @@ def test_a_loan_payment_under_a_dollar_before_the_start_is_refused_as_a_payment(
     r = make(c, "Txn", accountId=loan["id"], date="2025-12-31", amount="0.50", payee="Extra")
     words = "A loan's payment can't be dated before it starts (Jan 1, 2026)."
     assert _refused_at(r) == (422, [("date", "date-before-loan", words)])
+
+
+def test_only_a_loan_accounts_terms_date_its_payments(server, frozen):
+    """S1.9.3: only a loan's payments and draws are refused before its start. An account keeps
+    its type, and terms are saved only for a loan, so a checking account never has terms; one
+    given them by hand still takes money dated before them (the account's type is asked first)."""
+    c, bank, _ = _mortgage_and_checking(server)
+    with server.db.tx(unscoped="test: terms on an account that is no loan") as s:
+        s.add(Loan(id=ids.new_id("Loan"), accountId=bank["id"], principal=D(1000),
+                   startDate=dt.date(2026, 1, 1), termMonths=12, rate=D(6)))  # fmt: skip
+    r = make(c, "Txn", accountId=bank["id"], date="2025-12-31", amount="-25.00", payee="Grocer")
+    assert r.status_code == 200, r.text
