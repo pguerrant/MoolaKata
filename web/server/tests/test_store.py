@@ -2953,3 +2953,21 @@ def test_a_share_table_grants_its_item_to_one_user_or_group_once_at_a_class(monk
         with pytest.raises(IntegrityError, match=refused):
             grant(9, t, u, g)
     grant(9, "t1", "v", None)  # another user of the same item
+
+
+def test_a_moment_is_stored_in_utc_whatever_the_servers_time_zone(monkeypatch):
+    """S14.9.1: every timestamp is stored in UTC. A moment given in another time zone is
+    written as its UTC time, never the server's local one: here hours behind UTC, so a moment
+    turned to local time would show."""
+    import time
+
+    from moolakata.store.types import UtcTimestamp
+
+    monkeypatch.setenv("TZ", "America/Chicago")
+    time.tzset()
+    try:
+        moment = dt.datetime(2026, 3, 2, 10, 0, 0, 5, tzinfo=dt.timezone(dt.timedelta(hours=2)))
+        assert UtcTimestamp().process_bind_param(moment, None) == "2026-03-02T08:00:00.000005Z"
+    finally:
+        monkeypatch.undo()
+        time.tzset()
