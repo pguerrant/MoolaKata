@@ -127,7 +127,7 @@ def test_an_exercise_the_file_doesnt_describe_is_a_warning_and_its_trade_kept_as
 @pytest.mark.xfail(
     strict=True,
     reason="mutation bug: an option's end that can't be settled names its contract in its "
-    "stored form (AAPL 18DEC26 250 C), not as people read it (S2.1)",
+    "stored form (AAPL 18DEC26 250 C), not as people read it (S2.1) (#873)",
 )
 def test_an_options_end_the_account_doesnt_hold_is_named_as_people_read_its_contract(book):
     """S3.2.2, S2.1: the warning names the contract as the server's words do everywhere,
@@ -138,3 +138,32 @@ def test_an_options_end_the_account_doesnt_hold_is_named_as_people_read_its_cont
         "AAPL 18 Dec 26 250 C expired on Oct 1, 2026 wasn't recorded: Nothing of it is open in "
         "this account. Settle it on Positions."
     ]
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="mutation bug: an assignment or exercise a file settles without the broker's stock "
+    "trade makes that trade outside the import (no importId), so it isn't one of the import's "
+    "transactions and the import can't be undone whole (S1)",
+)
+def test_the_stock_trade_an_imports_settling_makes_is_the_imports(book):
+    """S1: undoing an import undoes it whole, the stock trade its settling made included; with
+    the broker's trade in the file or without it, the end and the trade are the import's."""
+    s = book[0]
+    _import(book, _open("buy-to-open", CALL, 1, "O1"), _open("buy-to-open", CALL_240, 1, "O2"),
+            name="a.ofx")  # fmt: skip
+    got = _import(
+        book,
+        _stock("buy", "-25000.00", "B1"),
+        Row(DAY, "exercise", D(0), fitId="X1", security=CALL, quantity=D(1), relFitId="B1"),
+        Row(DAY, "exercise", D(0), fitId="X2", security=CALL_240, quantity=D(1)),
+        name="b.ofx",
+    )
+    assert (got.added, got.warnings) == (4, [])
+    made = {t.id for t in ledger.txns_made(s, got.importId)}
+    ends = s.query(Transaction).filter(Transaction.fitId.in_(("X1", "X2"))).all()
+    trades = (
+        s.query(Transaction).filter(Transaction.optionTransactionId.in_([t.id for t in ends])).all()
+    )
+    assert len(trades) == 2
+    assert {t.id for t in ends + trades} <= made
