@@ -948,3 +948,64 @@ def test_an_unlock_seeds_the_sample_household_only_when_asked(config, monkeypatc
     _stand_in_the_open(monkeypatch, seen)
     asyncio.run(runtime.unlock(Server(config=config), b"key", **asked))
     assert seen[:2] == [("build", b"key"), ("serve", seed, type(None), None)]
+
+
+def _serve(server, seed):
+    """The store's serving as the unlock runs it, on the test's own loop, its tasks and the
+    receipt reader (no receipts waiting: no worker starts) stopped once it has served."""
+    import asyncio
+
+    async def serve():
+        await runtime._serve(server, seed)
+        server.tasks.stop()
+
+    try:
+        asyncio.run(serve())
+    finally:
+        server.reader.stop()
+        for t in server.reader.threads:
+            t.join(5)
+
+
+def test_every_unlock_is_in_activity_for_the_admins_as_a_check_of_the_phrase(server):
+    """S15.6.5: every unlock is a check of the recovery phrase, recorded in Activity by no one,
+    for the admins, naming the key it opened by its fingerprint: Settings › Key Storage and the
+    yearly reminder count it as a confirmation of that key."""
+    from moolakata.keys import master
+
+    _serve(server, False)
+    fingerprint = master.fingerprint(server.store.keys.master_id)
+    assert fingerprint
+    assert _host_entries(server, "key.unlocked") == [
+        (
+            "key.unlocked",
+            None,
+            None,
+            f"The server was unlocked with the recovery phrase ({fingerprint})",
+        )
+    ]
+
+
+@pytest.mark.parametrize(("dev", "seed"), [(True, True), (True, False), (False, True)])
+def test_dev_mode_hands_the_served_server_and_the_seed_asked_to_its_start(
+    server, monkeypatch, dev, seed
+):
+    """S17.7: in dev mode, the unlock's serving hands its server and the `--seed` asked for to
+    dev mode's start-up work (seeding the sample household when asked), off the event loop;
+    without dev mode there is none. Dev mode's start-up is the stand-in: seeding is its own."""
+    import dataclasses
+    import threading
+
+    from moolakata.dev import devmode
+
+    seen = []
+    monkeypatch.setattr(
+        devmode,
+        "after_start",
+        lambda srv, sd: seen.append(
+            (srv, sd, threading.current_thread() is threading.main_thread())
+        ),
+    )
+    server.config = dataclasses.replace(server.config, dev=dev)
+    _serve(server, seed)
+    assert seen == ([(server, seed, False)] if dev else [])
