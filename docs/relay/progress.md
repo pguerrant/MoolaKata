@@ -98,6 +98,6 @@ Queued:
 
 Walk test (coordinator, not a survivor): `test_a_money_market_funds_reinvested_income_is_an_ordinary_dividend` in `test_transactions_reinvestments.py`, `xfail(strict=True, reason="walk: a money market fund's reinvested income is an ordinary dividend (#842)")`, beside batch 20's sweep test; it fails today on `interest`. Batch 20's 0.00 ruling: kept, as pinned.
 
-Proof: `pguerrant/MoolaKata:48265226725` FAILED as a run, not on outcomes: job "stats 12 of 12" stopped in `web/dev.sh setup` with `curl: (22) ... error: 403` (a pinned tool's download refused), so plan and mutate were skipped and all 13 names are missing. Per the brief I stopped: no second run. The 7 kills rest on the scratch-copy trial until a proof is rerun (same names, `docs/relay/batch-21.names`).
+Proof: `pguerrant/MoolaKata:48265226725` (attempt 2; attempt 1 stopped in one stats job's setup on a 403 download, and the coordinator reran its failed jobs): killed 7 (every one counted killed), survived 6 (the standing and queued ones).
 
-Doubts for the coordinator: the failed proof above (rerun once the download host answers).
+Doubts for the coordinator: none.
