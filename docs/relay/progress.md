@@ -41,3 +41,34 @@ Proof: `pguerrant/MoolaKata:48239375103`: killed 18 (every one counted killed), 
 Doubts for the coordinator:
 - `_match` 2 as `bug:`: the mutant's only visible difference is an earlier proposal of a pair S1.7.1 says is proposed, so I didn't pin the gap; the xfail states the right answer. If the owner reads "proposed" as "at the next transfer or import", it is `equivalent:` instead.
 - `_match` 1 counted killed as a second guard (the save's editable refuses a deleted row first), no `remove:` line.
+
+## Batch 20
+
+`ui/transactions.py`, 40 survivors in 5 functions. Note 25: `_txn_delete`, `_income_of`, `_reinvestment_half` and `_reinvested` are the same at 849031dd and MojoKata main 45edfe7c (the branch has main merged); `_txn_update` changed (it now calls `options.moved` and `_stays_given`), so its 7 are stale.
+
+Stale: rerun (7, counted neither way): `x__txn_update__mutmut_61`, `_87`, `_88`, `_89`, `_153`, `_154`, `_155`.
+
+Files: `web/server/tests/test_transactions_reinvestments.py`, `test_transactions_guards.py`, `test_transactions_share_pairs.py` (batch 19's xfail reason now cites #848).
+
+Counts: killed 24, standing 1, queued 8, bug 0, still left 0 (33; 40 with the 7 stale).
+
+Killed (scratch-copy trial: all 24 killed; unchanged copy passes, broken copies fail):
+- `_reinvested` 53, 54, 55, 56, 57, 64, 65, 66, 67, 68: the income row is made with the buy's payee, payeeRaw, memo and cleared mark, createdById its maker (note 13a).
+- `_reinvested` 44, 45: a sweep's (class `cash`) reinvested income is interest.
+- `_reinvested` 18, 19, 22, 30, 31, 32: a reinvestment of 0.01 in is refused at amount in its words; one of 0.00 is kept with a 0.00 dividend.
+- `_reinvested` 13, 81, 17: with the income row in a finished reconciliation, changing the buy's amount, or retyping it as a buy, asks `reconciled-period` (`_reconciled` reads `ctx` only for a reconciled row, which is why these survived); confirmed, the row is deleted with deletedById the changer.
+- Second guards (note 22), tested directly with hand-made rows in a user and an unscoped session: `_reinvestment_half` 7, 8 (an income row whose buy is deleted has no other half), 13 (a row naming a trade that is no reinvestment is not its half).
+
+Standing:
+- `x__income_of__mutmut_5`: standing: filter (`Transaction.deleted`, save's user session; `_income_of`'s callers, `_reinvested` and `_reinvestment_half` from `_txn_delete`, pass `ctx.s`).
+
+Queued:
+- `x__txn_delete__mutmut_22`: equivalent: `held` is read only for a lot not in `gone`, and on a delete `gone` is every live lot of the trade, the same lots the picks are joined on.
+- `x__reinvested__mutmut_35`: equivalent: a reinvestment always has its instrument (trade-incomplete refuses one without), and `s.get(X, None)` answers None anyway.
+- `x__reinvested__mutmut_58`, `_59`, `_60`, `_76`, `_77`, `_79`: remove: dead stores: a new income row's date, kind and amount are set again below, before its first flush, so the constructor's values are never written.
+
+Proof: `pguerrant/MoolaKata:48256517836` (the 33 names less the 7 stale ones, whose names now point at other changes): killed 24 (every one counted killed), survived 8 (the queued ones), not run 1 (`_income_of` 5, standing: filter).
+
+Doubts for the coordinator:
+- `_reinvested` 18 pinned as the code states: a 0.00 reinvestment is kept (the comment refuses only "income below none"), though the words say "a negative amount". If the owner wants 0.00 refused, the test's second half becomes an xfail.
+- Note 16c (a money market FUND's reinvested income is an ordinary dividend) is not what the code or S2.5 say: `_reinvested` makes class `money-market` (a fund: the importer gives that class only to a fund so named) interest, and lane 23's `test_accounts.py` pins SWVXX as interest. No survivor of this batch touches it; I pinned only `cash` (a sweep) as interest. If 16c stands, it needs its issue and an xfail in the area PR.
