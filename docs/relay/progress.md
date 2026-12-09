@@ -418,22 +418,16 @@ Doubts: none.
 
 Files: `web/server/tests/test_runtime.py`.
 
-Counts (27): killed 20, standing 0, queued 7, bug 0, still left 0.
+Counts (27): killed 25, standing 0, queued 2, bug 0, still left 0.
 
-Killed: start 3, 4, 26 to 31, 1 (S17.7: a dev server unlocks at start with the phrase kept beside its data, the seed asked for passed on, and none asked seeds nothing); 15 (S9.8.4.2: the reader's workers are kept out of the data directory); 19 (the server knows the listener's loop, which the certificate's load and a restart are handed to); 22, 23, 79, 81 (the listener serves this server's app and host app with its config); 24 (every stream's news, published from any thread, reaches it); 5 (the server holds its data directory while it runs: a restore's lock is refused); 7, 10, 11 (a second start on a held directory refuses in the words main.py prints after "refusing to start: "). The real `start` runs as main.py runs it, on `keyed_config` with the dev phrase file written by `devmode.remember_phrase`. Stand-ins: `listener.run` (the outside boundary, recording what it was handed and looking at the server from inside it), `sandbox.not_dumpable` (never this test process's, as the file's other start tests), and `build` and `_serve` through the file's `_stand_in_the_open` (each tested on its own, batches 49 and 53). Each change was tried first on a scratch copy of runtime.py (notes 1, 30: an absolute PYTHONPATH, the unchanged copy passing and a broken one failing), giving the same split. runtime.py is the same at 849031dd and MojoKata main 45edfe7c (notes 25).
+Killed: start 3, 4, 26 to 31, 1 (S17.7: a dev server unlocks at start with the phrase kept beside its data, the seed asked for passed on, and none asked seeds nothing); 15 (S9.8.4.2: the reader's workers are kept out of the data directory); 19 (the server knows the listener's loop, which the certificate's load and a restart are handed to); 22, 23, 79, 81 (the listener serves this server's app and host app with its config); 24 (every stream's news, published from any thread, reaches it); 5 (the server holds its data directory while it runs: a restore's lock is refused); 7, 10, 11 (a second start on a held directory refuses in the words main.py prints after "refusing to start: "); 36, 38, 39, 41, 42 (batch 54b, the coordinator's ruling: S13.3, the start's "listening on" line is the address an admin reads to reach the server, https in `tls` mode, http behind a proxy). The real `start` runs as main.py runs it, on `keyed_config` with the dev phrase file written by `devmode.remember_phrase`. Stand-ins: `listener.run` (the outside boundary, recording what it was handed and looking at the server from inside it), `sandbox.not_dumpable` (never this test process's, as the file's other start tests), and `build` and `_serve` through the file's `_stand_in_the_open` (each tested on its own, batches 49 and 53). Each change was tried first on a scratch copy of runtime.py (notes 1, 30: an absolute PYTHONPATH, the unchanged copy passing and a broken one failing), giving the same split. runtime.py is the same at 849031dd and MojoKata main 45edfe7c (notes 25).
 
 Also (not counted, notes 3): start 1, killed by a direct call, is a default no caller leaves: remove: `main.serve`, the one caller, always passes `seed` (its own default False).
 
 Queued:
 - `moolakata.runtime.x_start__mutmut_18`: equivalent: `unlock` makes the server's lock itself when there is none, before its first await, so every unlock shares one either way; nothing else reads `server.unlocking`. (`remove:` one of the two, start's or unlock's, if the owner likes.)
 - `moolakata.runtime.x_start__mutmut_32`: equivalent: `server.ready` is read only as a truth value (app.py's health and state, ui/unlock.py), so None reads as False.
-- `moolakata.runtime.x_start__mutmut_36`: equivalent: unread text: the scheme is used only in the "listening on" log line (notes 4).
-- `moolakata.runtime.x_start__mutmut_38`: equivalent: unread text, as start 36.
-- `moolakata.runtime.x_start__mutmut_39`: equivalent: unread text, as start 36.
-- `moolakata.runtime.x_start__mutmut_41`: equivalent: unread text, as start 36.
-- `moolakata.runtime.x_start__mutmut_42`: equivalent: unread text, as start 36.
 
-Proof: `pguerrant/MoolaKata:48242014335` (success): killed 20, survived 7. Every change counted killed shows killed; the 7 survived are the queued ones.
+Proof: `pguerrant/MoolaKata:48242014335` (success): killed 20, survived 7. Every change counted killed shows killed; the 7 survived were the queued ones then. Batch 54b, with the "listening on" test (`test_the_start_names_the_address_the_server_is_reached_at`, tried first on a scratch copy of runtime.py): `pguerrant/MoolaKata:48247899726` (success): killed 5 (start 36, 38, 39, 41, 42).
 
-Doubts:
-1. start 36 to 42 are queued as log text (notes 4), though the "listening on" line is what an admin reads to find the server's address, and in `tls` mode they would print `http://`. No requirement names the line; if the owner reads it as one, they are killable by asserting the line in `tls` mode.
+Doubts: none (start 36 to 42's, the "listening on" line, ruled a rule by the coordinator: batch 54b).
