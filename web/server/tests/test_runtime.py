@@ -1009,3 +1009,79 @@ def test_dev_mode_hands_the_served_server_and_the_seed_asked_to_its_start(
     server.config = dataclasses.replace(server.config, dev=dev)
     _serve(server, seed)
     assert seen == ([(server, seed, False)] if dev else [])
+
+
+@pytest.mark.parametrize(("asked", "seed"), [({"seed": True}, True), ({}, False)])
+def test_a_dev_server_starts_unlocked_with_its_own_phrase_holding_its_data_directory(
+    keyed_config, master_key, monkeypatch, asked, seed
+):
+    """S17.7: dev mode unlocks at start with the phrase kept beside its data, seeding the sample
+    household only when `--seed` asks. Started as main.py starts it (S13.3, S9.8.4.2): it holds
+    its data directory, the reader's workers are kept out of it, the listener serves this
+    server's app and host app with its config, and the server knows the listener's loop, which
+    every stream's news reaches, from any thread. The listener, and the store's opening and
+    serving at the unlock, are the stand-ins (each tested on its own)."""
+    import asyncio
+    import dataclasses
+
+    from moolakata import listener, parsing, sandbox
+    from moolakata.config import RefuseStart
+    from moolakata.dev import devmode
+
+    config = dataclasses.replace(keyed_config, dev=True)
+    devmode.remember_phrase(config, master_key)
+    seen = []
+    _stand_in_the_open(monkeypatch, seen)
+    monkeypatch.setattr(sandbox, "not_dumpable", lambda: None)  # never this test process's
+    monkeypatch.setattr(parsing, "_data_dir", None)  # put back after
+    found = {}
+
+    async def serve(app, cfg, on_stop, host_app):
+        server = app.state.server
+        found["config"] = cfg is config
+        found["host app"] = host_app is not None and host_app.state.server is server
+        found["loop"] = server.loop is asyncio.get_running_loop()
+        found["workers kept out of"] = parsing._data_dir == config.data_dir
+        try:
+            maintenance.lock_data_dir(config, "a restore").close()
+            found["held"] = False
+        except RefuseStart:
+            found["held"] = True
+        sub = server.events.subscribe("Usr1", "hash")
+        await asyncio.to_thread(server.events.publish, "task", {"name": "prices"})
+        await asyncio.sleep(0)  # the loop's turn to hand it on
+        found["news"] = None if sub.queue.empty() else sub.queue.get_nowait().kind
+
+    monkeypatch.setattr(listener, "run", serve)
+    assert asyncio.run(runtime.start(config, **asked)) == 0
+    assert seen[:2] == [("build", master_key), ("serve", seed, type(None), None)]
+    assert found == {
+        "config": True,
+        "host app": True,
+        "loop": True,
+        "workers kept out of": True,
+        "held": True,
+        "news": "task",
+    }
+
+
+def test_a_second_server_on_a_data_directory_in_use_refuses_to_start_saying_why(
+    keyed_config, monkeypatch
+):
+    """The data directory is one server's: a start while it is held (a running server, or a
+    restore) refuses, in the words the admin reads at the start."""
+    import asyncio
+
+    from moolakata import listener
+
+    monkeypatch.setattr(listener, "run", lambda *a: pytest.fail("the listener started"))
+    held = maintenance.lock_data_dir(keyed_config, "a restore")
+    try:
+        with pytest.raises(RefuseStart) as refused:
+            asyncio.run(runtime.start(keyed_config))
+    finally:
+        held.close()
+    assert str(refused.value) == (
+        f"{keyed_config.data_dir} is in use by a running MoolaKata; "
+        "only one server may use a data directory"
+    )
