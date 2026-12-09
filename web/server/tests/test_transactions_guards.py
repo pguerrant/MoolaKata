@@ -1,0 +1,128 @@
+"""What a transaction's own code still refuses or keeps when the save has already seen to it
+(requirements S1.7, S2.3, S7.3.5, S10.3): each guard tested directly, with rows the save
+would never hand it, so it still holds should the save's own check ever slip."""
+
+import datetime as dt
+
+import pytest
+from conftest import make_user, sign_in
+from edits import asked, change, edit, make, new_id, remove, saved, share
+from sqlalchemy import update
+from test_accounts import add, new_account
+from test_budgets import setup_budget
+
+from moolakata import clock
+from moolakata.errors import Problem
+from moolakata.store.entities.accounts import Transaction
+from moolakata.store.entities.budgets import BudgetLeaveOut
+from moolakata.store.entities.users import User
+from moolakata.ui import save
+from moolakata.ui import transactions as T
+from moolakata.ui.deps import Caller
+
+T0 = dt.datetime(2026, 10, 24, 15, 0, tzinfo=dt.UTC)
+
+
+@pytest.fixture
+def frozen():
+    clock.fix(T0)
+    yield
+    clock.fix(None)
+
+
+def _me(c) -> str:
+    return c.get("/ui/api/session").json()["user"]["id"]
+
+
+def test_a_transaction_is_made_only_by_one_who_writes_its_account(server, frozen):
+    """S10.3: one an account is shared with to read makes no transaction in it. The save asks
+    for write access before the transaction's own code runs; that code asks again itself."""
+    make_user(server, "jane")
+    john = make_user(server, "john").id
+    c = sign_in(server, "jane")
+    a = new_account(c)["id"]
+    saved(share(c, "account", a, users={john: "read"}))
+    body = T.TxnRecord(accountId=a, date=dt.date(2026, 10, 2), amount="-1.00")
+    with server.db.tx(user=john) as s:
+        ctx = save.Ctx(s, Caller(s.get(User, john), s, False), None, frozenset())
+        with pytest.raises(Problem) as e:
+            T._make(ctx, body, new_id("Txn"))
+        assert (e.value.status, e.value.code) == (403, "share-read-only")
+    assert c.get(f"/ui/api/transactions?account={a}").json()["items"] == []
+
+
+def test_a_deleted_transaction_is_never_paired_as_a_transfer(server, frozen):
+    """S1.7: a transaction deleted pairs with nothing, though a live one elsewhere matches it.
+    The save never pairs one it has deleted; the pairing itself refuses it too."""
+    make_user(server, "jane")
+    c = sign_in(server, "jane")
+    me = _me(c)
+    checking = new_account(c, name="Checking")["id"]
+    savings = new_account(c, name="Savings", type="savings", mask="2222")["id"]
+    gone = add(c, checking, "-100.00", "2026-10-02", kind="transfer")
+    assert remove(c, "Txn", gone).status_code == 200
+    kept = add(c, savings, "100.00", "2026-10-03", kind="transfer")
+    with server.db.tx(unscoped="test: a deleted half handed to the pairing") as s:
+        T._match(s, s.get(Transaction, gone["id"]), me)
+        s.flush()
+        assert (
+            s.get(Transaction, gone["id"]).transferId,
+            s.get(Transaction, kept["id"]).transferId,
+        ) == (None, None)
+
+
+def test_a_budgets_leave_out_is_set_as_asked_whatever_was_read_before(server, frozen):
+    """S7.3.5: leaving a transaction out of a budget it is already left out of keeps it out,
+    and counting one again that is already counted keeps it counted. The save reads what it
+    was from the live rows, so it never asks either; asked anyway, neither is flipped."""
+    c, acct, _, b = setup_budget(server)
+    me = _me(c)
+    t = add(c, acct["id"], "-20.00", "2026-10-02", payee="Shop")
+    saved(change(c, "Txn", t, leftOutOf={"add": [b["id"]], "remove": []}))
+
+    def set_left_out(was: list[str], now: list[str]) -> BudgetLeaveOut:
+        with server.db.tx(user=me) as s:
+            txn = s.get(Transaction, t["id"])
+            T._set_left_out(s, Caller(s.get(User, me), s, False), txn, was, now)
+        with server.db.read(unscoped="test: the leave-out as kept") as s:
+            return s.get(BudgetLeaveOut, (b["id"], t["id"]))
+
+    assert set_left_out([], [b["id"]]).deleted is False, "left out, it stays out"
+    saved(
+        edit(
+            c, "Txn", f"/ui/api/transactions/{t['id']}", leftOutOf={"add": [], "remove": [b["id"]]}
+        )
+    )
+    assert set_left_out([b["id"]], []).deleted is True, "counted again, it stays counted"
+
+
+def test_a_sale_with_no_method_of_its_own_is_named_by_its_accounts(server, frozen):
+    """S2.3: a sale takes its lots by its own method, or its account's when it has none, and
+    the question about its picks going says that method. Every sale is made with a method of
+    its own; one without is made here by hand."""
+    from test_taxpanels import lots_on
+
+    make_user(server, "jane")
+    c = sign_in(server, "jane")
+    a = new_account(c, name="Brokerage", type="brokerage")["id"]
+    moved = add(c, a, "0.00", "2026-01-05", kind="transfer-in", symbol="KO", quantity="5")
+    path = f"/ui/api/transactions/{moved['id']}"
+    typed = [{"acquiredOn": "2020-01-02", "quantity": "2", "costBasis": "100"},
+             {"acquiredOn": "2021-01-04", "quantity": "3", "costBasis": "300"}]  # fmt: skip
+    saved(edit(c, "Txn", path, transferLots=typed))
+    lot = lots_on(c, a, "2026-03-02")[("KO", "2021-01-04")]["lotId"]
+    sale = make(c, "Txn", accountId=a, date="2026-03-02", kind="sell", symbol="KO",
+                quantity="3", price="200", amount="600.00", fees="0",
+                picks=[{"lotId": lot, "quantity": "3"}])  # fmt: skip
+    assert sale.status_code == 200, sale.text
+    saved(edit(c, "Acct", f"/ui/api/accounts/{a}", lotMethod="hifo"))
+    with server.db.tx(unscoped="test: a sale without a method of its own") as s:
+        s.execute(
+            update(Transaction).where(Transaction.id == sale.json()["id"]).values(lotMethod=None)
+        )
+    r = edit(c, "Txn", path, transferLots=[{**typed[0], "quantity": "5"}])
+    assert asked(r) == ["picks-dropped"]
+    assert r.json()["asks"][0]["message"] == (
+        "The sale of 3 KO on Mar 2, 2026 picks lots of this trade: its picks go, and it takes"
+        " its lots highest cost first."
+    )
