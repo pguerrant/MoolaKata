@@ -195,3 +195,33 @@ Proof: `pguerrant/MoolaKata:48291834453`: killed 2 (every one counted killed), s
 Doubts for the coordinator:
 - `shape` 46 pins that a gift's transfer-out lists no picks, as the code states (`picks` is "a sale's lots, picked"; the dialog edits a sale's picks, and a gift's lot is the gift's). If the owner wants a gift's lot shown on its transaction, the test's `("transfer-out", [])` becomes an xfail.
 - `_live_lots` 4, 6 are `equivalent:` only because of how SQLite stores and sorts records; the code states the tie-break, so I kept the test that pins the order even though it kills neither.
+
+## Batch 25
+
+`ui/transactions.py`, 12 survivors in 5 functions (the 12 the rest round left unrun on memory, run alone at 1 worker, dongryphon 47482382740, all survived). Note 25: `shape`, `_fixed_by_action`, `_live_lots`, `_parts_add_up` and `_within_loan` are the same at 849031dd, MojoKata main 45edfe7c (fetched now, still main's head) and the branch's head (#800 added only an import line and lines in `_txn_create`, `_txn_update` and the new `_stays_given`, so the batch's lines sit 1 to 4 lower). Stale: rerun: none.
+
+Files: new `web/server/tests/test_transactions_splits.py` (imports `in_both_orders` from `test_transactions_picks.py`, adding nothing to it); `test_transactions_refusals.py`.
+
+Counts: killed 3, standing 4, queued 5, bug 0, still left 0 (12).
+
+Killed (scratch-copy trial: all 3 killed, each by its own test alone; unchanged copy passes, broken copy fails):
+- `shape` 24: a split's parts are listed in the order made (by id), each under its own transaction, in both row orders (`reverse_unordered_selects`, note 16a: `order_by(None)` drops the ORDER BY, so the pragma turns the parts round).
+- `_within_loan` 8, 13: second guard (note 22), tested with a hand-made row: terms are saved only for a loan account (`_loan_account`) and an account keeps its type (`type-fixed`), so a checking account never has a Loan row; given one by hand, money dated before its start is still kept, since the account's type is asked first.
+
+Standing:
+- `x_shape__mutmut_28`: standing: filter (`Split.deleted`; every caller of `shape` passes the reader's user session, as batch 24's `shape` 47; Split is a child view of live rows).
+- `x_shape__mutmut_77`: standing: filter (`Lot.deleted`, the same sessions; Lot is a child view of live rows).
+- `x__live_lots__mutmut_10`: standing: filter (`Lot.deleted`; its callers `_write_lots`, `_change`, `_basis_moved_in` and `_txn_delete` all pass the save's `ctx.s`).
+- `x__parts_add_up__mutmut_7`: standing: filter (`Split.deleted`, the save's `ctx.s`).
+
+Queued:
+- `x_shape__mutmut_27`: equivalent: without `transactionId IN ids_` the read also takes other transactions' live parts, but the answer looks parts up only by its own rows' ids (`splits.get(t.id, [])`), so no answer differs (tried: the splits test passes on it).
+- `x_shape__mutmut_104`, `x_shape__mutmut_106`: equivalent: `other_acct.get(id, None)` and `.get(id)` give None where `""` was given, and `accounts.get(None)` answers None as `accounts.get("")` does (no account's id is either).
+- `x_shape__mutmut_107`: equivalent: differs only for an account id equal to the tool's placeholder "XXXX" (note 13b).
+- `x__fixed_by_action__mutmut_11`: equivalent: `s.get(Transaction, None)` answers None (with an SAWarning nothing reads), as the guard does.
+
+Proof: `pguerrant/MoolaKata:48301292033`, the 3 killed names only (the 9 standing and queued ones need none: the round's records show them surviving, note 20; leaving `shape`'s others out kept the job small after their memory stop): killed 3 (every one counted killed). No memory stop, so nothing is pending.
+
+Doubts for the coordinator:
+- `_within_loan` 8, 13 counted killed as a second guard (note 22) with no `remove:` line beside them: `is_loan(a.type)` restates that only a loan account has terms, and `a is not None` that a save's own account is always read.
+- `shape` 27 is `equivalent:` though it reads every live part the reader sees on each listing; if the owner counts reading more than answered as a fault (cost, not output), it is `remove:`-like cleanup the code already has right, so nothing to change.
