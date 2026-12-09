@@ -57,6 +57,19 @@ def test_a_roth_iras_cut_in_the_phase_out_is_raised_to_the_next_10(magi, allowed
     assert panels.roth_allowed(D("7500"), D(magi), D("153000"), D("168000")) == D(allowed)
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="mutation bug: a Roth limit not a multiple of $10 is raised past itself (#855)",
+)
+def test_a_roth_iras_amount_allowed_never_exceeds_its_limit():
+    """IRS Pub. 590-A worksheet 2-2: an amount allowed is never more than the limit, here one
+    an admin's correction made no multiple of $10: the whole of it at the phase-out's start,
+    and just inside it, the amount raised to the next $10 stops at the limit."""
+    got = [panels.roth_allowed(D("7505"), D(magi), D("153000"), D("168000"))
+           for magi in ("153000", "153001")]  # fmt: skip
+    assert got == [D("7505"), D("7505")]
+
+
 # ---------- A mortgage's points (S1.9.6, S8.12) ----------
 
 

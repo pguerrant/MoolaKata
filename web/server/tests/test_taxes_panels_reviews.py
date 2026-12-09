@@ -16,8 +16,9 @@ from test_taxpanels import panels as read_panels
 from test_taxpanels_sales import jane, short_sale  # noqa: F401
 from test_taxpanels_savings import _acct, _txn, _user, db  # noqa: F401
 
-from moolakata import ids
+from moolakata import ids, people
 from moolakata.store.entities.accounts import Account, Instrument, OptionContract
+from moolakata.store.entities.education import Relationship
 from moolakata.taxes import panels
 
 d = dt.date
@@ -159,7 +160,8 @@ def test_another_accounts_call_assigned_that_day_is_not_the_option_that_opened_a
 
 @pytest.mark.xfail(
     strict=True,
-    reason="mutation bug: a short covered through a call exercised is flagged with its own cover",
+    reason="mutation bug: a short covered through a call exercised is flagged with its own cover"
+    " (#854)",
 )
 def test_a_short_covered_through_a_call_exercised_is_not_its_own_replacement(db):  # noqa: F811
     """S3.8.2, S3.8.5.4: a short sale's loss closed by shares a call exercised bought: those
@@ -246,3 +248,27 @@ def test_each_loss_sale_near_a_cover_is_a_review_of_its_own():
         (("short-cover",), panels._row_key(rows[0])),
         (("short-cover",), panels._row_key(rows[1])),
     ]
+
+
+def test_the_days_a_marriage_began_in_the_year_are_the_two_users_own(db):  # noqa: F811
+    """S3.8, S10.10.4: the days in a year a marriage between two users began, the year's first
+    and last days included, are tried for whether they were married that year; a marriage of
+    one of them to someone else never adds its day."""
+    with db.tx(unscoped="test") as s:
+        ann, bob = _user(s, "Ann", 1980), _user(s, "Bob", 1980)
+        a, b = people.of_user(s, ann), people.of_user(s, bob)
+        # Made after Bob, so Bob's id sorts first and he is person1 of their marriage: the one
+        # a relationship not Ann's names as hers (`people.other`), were it read.
+        cat = people.make(s, "Cat", "female", birth_year=1980)
+        assert b.id < cat.id
+        for one, two, began, ended in (
+            (a, b, d(2026, 1, 1), d(2026, 3, 1)),
+            (b, cat, d(2026, 6, 1), d(2026, 12, 1)),
+            (a, b, d(2026, 12, 31), None),  # married again
+        ):
+            first, second = sorted((one.id, two.id))  # a marriage's two are kept in order
+            s.add(Relationship(id=ids.new_id("Rltn"), person1Id=first, person2Id=second,
+                               relation="spouse", fromDate=began, toDate=ended))  # fmt: skip
+        s.flush()
+        got = panels._marriage_days(s, ann, bob, d(2026, 1, 1), d(2026, 12, 31))
+    assert sorted(got) == [d(2026, 1, 1), d(2026, 12, 31)]
