@@ -203,3 +203,31 @@ Proof: `pguerrant/MoolaKata:48252038784`: killed 153, survived 20 (the 20 queued
 Doubts:
 1. `_share_table` runs at import (the `SHARES` registry), yet it is a plain function a test calls, so a direct test kills its changes in force; no `# pragma: no mutate`, nothing counted standing (as batch 28's doubt 2).
 2. The two plain indexes (`ix_<Table>Share_userId`, `_groupId`) are pinned by name and column, as the unique ones are, since every revision creates them; they serve speed, not a rule, so if you'd rather treat them as tuning (note 14), the changes that only drop or empty one (`_15`, `_16`, `_27`, `_28`, `_137`, `_139`, `_144`, `_146`) would move to `mark:`. The rest of the index changes fail at the table's creation anyway.
+
+## Batch 33
+
+Files: `web/server/tests/test_store.py` (1 test: `test_a_moment_is_stored_in_utc_whatever_the_servers_time_zone`). `UtcTimestamp().process_bind_param` with the process's `TZ` set to America/Chicago (`time.tzset`, set back in a `finally`), as `test_price_sources.py`'s `chicago` fixture does. No stubs.
+
+Counts: killed 1, standing 0, queued 13, bug 0, still left 0 (14).
+
+Queued:
+- `moolakata.store.types.xǁCentsǁprocess_bind_param__mutmut_3`: equivalent: unread text: the TypeError for a float bound as money is a programmer's error, never shown to a user (note 4); `test_store_edges.py`'s `match=` finds the words inside the changed text either way.
+- `moolakata.store.types.xǁDecǁprocess_bind_param__mutmut_3`: equivalent: unread text, as `Cents_3`, for a float bound as a quantity.
+- `moolakata.store.types.xǁUtcTimestampǁprocess_bind_param__mutmut_6`: equivalent: unread text, as `Cents_3`, for a naive moment.
+- `moolakata.store.views.x_view_table__mutmut_3`: equivalent: no reader asks the type of the view table's keys: each compares them with the table's own key or an id (`live`, `_deleted`, `kept_with`, tag counts), which binds and reads the same text with or without `Text`.
+- `moolakata.store.views.x_view_table__mutmut_6`: equivalent: as `_3` (type left out).
+- `moolakata.store.views.x_view_table__mutmut_4`: equivalent: no reader asks the view table's primary key: each joins on its key columns by name, and nothing maps it.
+- `moolakata.store.views.x_view_table__mutmut_7`: equivalent: as `_4` (`primary_key` left out).
+- `moolakata.store.views.x_view_table__mutmut_8`: equivalent: as `_4` (`primary_key=False`).
+- `moolakata.store.views.x_view_table__mutmut_20`: equivalent: `effectiveDeleted` is only ever compared with `false()`, never read back, and SQLite gives the same rows for that comparison with or without `Boolean` (the view's value is 0 or 1).
+- `moolakata.store.views.x_view_sql__mutmut_14`: equivalent: `COALESCE(T."DELETEDAT", …)`: SQLite reads function names, aliases and quoted column names in any case, so the same view (as batch 26's `check_database_5`, note 18).
+- `moolakata.store.views.x_view_sql__mutmut_22`: equivalent: as `_14` (`t."deletedat"`).
+- `moolakata.store.views.x_view_sql__mutmut_23`: equivalent: as `_14` (`T."DELETEDAT"`).
+- `moolakata.store.views.x_drop_all_sql__mutmut_4`: equivalent: the query in lower case: SQLite reads keywords in any case and `LIKE` ignores ASCII case (no `case_sensitive_like` anywhere), so the same views are dropped.
+
+Proof: `pguerrant/MoolaKata:48256535271` (concluded failure): killed 1 (`UtcTimestamp_9`), survived 3 (the three types messages, queued), not run 10: the views job (`mutate store.n-2`) stopped on memory before any change ("12.0 GB past the 12 GB limit", 0/131 run; `views.py` is reached by every test, note 28). All 10 views changes are queued, none counted killed, so they need no proof (note 20: the round's records show them surviving); nothing is pending for memory. A scratch-copy trial of `UtcTimestamp_9` (the method swapped in after import; the unchanged method passed and a deliberately broken one failed first) killed it beforehand.
+
+Doubts:
+1. The view table's key types, primary key and `Boolean` (`view_table_3`, `_4`, `_6`–`_8`, `_20`) are queued `equivalent:` since no reader asks them (as batch 28's doubt 3, nullable flags no reader asks), not killed by a direct test asserting the declaration. If you'd rather pin them as the view's shape ("the table's keys plus the two effective columns", its docstring), a test of `view_table` on a fresh table would kill all six.
+
+Lane 26's last batch: batches 24 to 33 are all settled.
