@@ -1085,3 +1085,26 @@ def test_a_second_server_on_a_data_directory_in_use_refuses_to_start_saying_why(
         f"{keyed_config.data_dir} is in use by a running MoolaKata; "
         "only one server may use a data directory"
     )
+
+
+@pytest.mark.parametrize(("mode", "scheme"), [("tls", "https"), ("proxy", "http")])
+def test_the_start_names_the_address_the_server_is_reached_at(
+    config, monkeypatch, caplog, mode, scheme
+):
+    """S13.3: the start's "listening on" line is the address an admin reads to reach the
+    server: https in `tls` mode, where it serves TLS itself, and http behind a proxy."""
+    import asyncio
+    import dataclasses
+    import logging
+
+    from moolakata import listener, sandbox
+
+    async def serve(app, config, on_stop, host_app):
+        pass
+
+    config = dataclasses.replace(config, mode=mode, host="10.0.0.5", port=37373)
+    monkeypatch.setattr(sandbox, "not_dumpable", lambda: None)  # never this test process's
+    monkeypatch.setattr(listener, "run", serve)
+    caplog.set_level(logging.INFO, "moolakata")
+    assert asyncio.run(runtime.start(config)) == 0
+    assert f"listening on {scheme}://10.0.0.5:37373: uninitialised" in caplog.text
