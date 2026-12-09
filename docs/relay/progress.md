@@ -72,3 +72,32 @@ Proof: `pguerrant/MoolaKata:48256517836` (the 33 names less the 7 stale ones, wh
 Doubts for the coordinator:
 - `_reinvested` 18 pinned as the code states: a 0.00 reinvestment is kept (the comment refuses only "income below none"), though the words say "a negative amount". If the owner wants 0.00 refused, the test's second half becomes an xfail.
 - Note 16c (a money market FUND's reinvested income is an ordinary dividend) is not what the code or S2.5 say: `_reinvested` makes class `money-market` (a fund: the importer gives that class only to a fund so named) interest, and lane 23's `test_accounts.py` pins SWVXX as interest. No survivor of this batch touches it; I pinned only `cash` (a sweep) as interest. If 16c stands, it needs its issue and an xfail in the area PR.
+
+## Batch 21
+
+`ui/transactions.py`, 13 survivors in 5 functions. Note 25: `_reinvested_with`, `_pick_checked`, `_picks_fit`, `_pick_create` and `lot_choices` are the same at 849031dd and MojoKata main 45edfe7c. Stale: rerun: none.
+
+Files: `web/server/tests/test_transactions_guards.py`, `test_transactions_reinvestments.py`.
+
+Counts: killed 7, standing 1, queued 5, bug 0, still left 0 (13).
+
+Killed (scratch-copy trial: all 7 killed; unchanged copy passes, broken copy fails):
+- `_reinvested_with` 8, 13, 17, 20, 23, 25: an income row whose reinvestment is deleted (made by hand) reads "This came with the reinvestment: change that, and this changes with it.", naming neither holding nor day; plus the shape line below (note 3).
+- `_pick_checked` 13, second guard (note 22), tested directly: the save answers a pick of an unknown or gone lot with 404 not-found first; `_pick_checked` itself refuses it at lotId, lot-unknown, in its words.
+
+Standing:
+- `x__picks_fit__mutmut_7`: standing: filter (`LotPick.deleted`, save's user session; LotPick is a child view of live rows, as batch 19's `_picks_dropped` 8).
+
+Queued:
+- (beside killed `_reinvested_with`) shape: an income row lives only while its reinvestment does (deleting either deletes both, retyping drops the row) and a reinvestment always has its instrument, so `buy is not None` and `buy.instrumentId` are false only for a hand-made row.
+- `x__picks_fit__mutmut_14`: equivalent: an empty sum is 0 either way and compares the same; a non-empty one is a Decimal either way.
+- `x__picks_fit__mutmut_20`: remove: a sale always has its quantity (trade-incomplete refuses none or 0), so `or 0` is never reached.
+- `x__pick_create__mutmut_15`: equivalent: LotPick's `createdAt` default is `clock.now()`, the same reading.
+- `x_lot_choices__mutmut_13`: equivalent: `Lot.transactionId` is NOT NULL, and replay reads a lot only through its transaction (`lots_by_txn` over the transactions given), so keeping the lots of trades left out changes nothing.
+- `x_lot_choices__mutmut_28`: equivalent: replay's `open` drops every lot of no shares (`lots.py`, `out.open = [lot for lot in out.open if lot.quantity]`), so no open lot has 0.
+
+Walk test (coordinator, not a survivor): `test_a_money_market_funds_reinvested_income_is_an_ordinary_dividend` in `test_transactions_reinvestments.py`, `xfail(strict=True, reason="walk: a money market fund's reinvested income is an ordinary dividend (#842)")`, beside batch 20's sweep test; it fails today on `interest`. Batch 20's 0.00 ruling: kept, as pinned.
+
+Proof: `pguerrant/MoolaKata:48265226725` FAILED as a run, not on outcomes: job "stats 12 of 12" stopped in `web/dev.sh setup` with `curl: (22) ... error: 403` (a pinned tool's download refused), so plan and mutate were skipped and all 13 names are missing. Per the brief I stopped: no second run. The 7 kills rest on the scratch-copy trial until a proof is rerun (same names, `docs/relay/batch-21.names`).
+
+Doubts for the coordinator: the failed proof above (rerun once the download host answers).
