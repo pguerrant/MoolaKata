@@ -305,3 +305,49 @@ Doubts:
 1. `held_one_way_3` is killed by a test that an option the file names without an OCC ticker (no contract, kept by its name, as `test_ledger_imports.py` pins) is taken when traded to open both ways: S3.2 says a *contract* is held one way, and the code's filter says so. If such an option should be held one way too, that test becomes a bug's xfail and `_3` its bug.
 2. `held_one_way_18` is killed with a conflict the account already holds, written with `_add_row` (as rows kept from before the rule); whether such rows can arise today (a deleted close leaving a later open meeting the other way) is unchecked. If not, a `shape:` line goes beside it (note 3).
 3. An assignment or exercise settled without a broker trade in the file makes its stock trade with no `importId` (only the end gets one; with a broker trade, `_settle` sets it). The test reads it through `optionTransactionId` and doesn't pin that; say if the trade should carry the import.
+
+Rulings on batch 43 (coordinator, Dec 9):
+- The bug `x__settle__mutmut_54` is #873; its xfail's reason now cites it (committed with batch 44).
+- Doubt 1 stands: S3.2 holds a contract one way.
+- Doubt 2: a save does make the held conflict `held_one_way_18`'s test writes: buy to open 1, sell to close it, sell to open 1, then delete the sale to close through the save (`DELETE` op on the `Txn`): answered 200, and the sale to open now meets the contract held long (Positions shows it closing the long). `ui/transactions.delete_txn` runs no held-one-way check (S3.2 names a trade's save, a move and a file, not a delete). So no `shape:` line; the kill stands. Whether such a delete should be refused is the coordinator's (see batch 44's doubts).
+- Doubt 3: MoolaKata has no undoing of an import today (no route, no save kind, no requirement text found for it: the Import table is soft-deleting but nothing deletes one). The test states the ruling in the terms the code has, an import's transactions (`ledger.txns_made`): `test_repos_ledger_settle.py::test_the_stock_trade_an_imports_settling_makes_is_the_imports`, xfail(strict=True): an exercise the file settles without the broker's stock trade makes that trade with no `importId`, so it is not the import's; with the broker's trade it is. Bug for the coordinator to file.
+
+## Batch 44
+
+Store's re-run `repos/ledger.py` (note 42); `txns_made` (5), `_typed_half` (9), `_loose_key` (2), `_payee` (2), `search_instruments` (8), 28 survivors. The branch's `repos/ledger.py` is the same as 242f5840 (note 25).
+
+Files (new, one per function, note 42; and batch 43's rulings):
+- `web/server/tests/test_repos_ledger_txns_made.py` (1 test: `test_an_imports_transactions_are_its_rows_still_there`): two imports through `ledger.apply_import`, a row typed by hand, one imported row deleted; `txns_made` of each import.
+- `web/server/tests/test_repos_ledger_typed_half.py` (3 tests: `test_a_files_row_is_the_closest_typed_half_of_its_amount_within_the_days`, `test_a_typed_half_exactly_the_days_away_is_the_files_row`, `test_two_typed_halves_as_close_are_neither_and_none_is_none`): `_typed_half` called directly (note 2) on transient `Transaction` records and a parsed `Row`.
+- `web/server/tests/test_repos_ledger_loose_key.py` (2 tests, one parametrized: `test_a_row_without_an_id_is_the_one_there_whatever_its_payees_case`, `test_a_row_without_an_id_with_another_payee_is_another_row`; and the bug's xfail `test_a_payee_written_with_ss_for_its_sharp_s_is_the_same_payee`): CSV rows without ids imported twice through `apply_import`.
+- `web/server/tests/test_repos_ledger_search_instruments.py` (1 test: `test_an_instrument_is_found_by_its_symbol_or_name_in_symbol_order`; and the bug's xfail `test_a_name_with_a_letter_past_a_to_z_is_found_as_it_is_written`): `search_instruments` called directly in the `unscoped` session on instruments made there (one deleted by hand), each search read with `PRAGMA reverse_unordered_selects` off and on (note 16a).
+- `web/server/tests/test_repos_ledger_settle.py`: #873 in the `_54` bug's xfail reason; batch 43 doubt 3's xfail (above), outside this batch's counts.
+
+`_payee`'s two are killed by batch 42's `test_a_files_trade_row_is_kept_as_it_reads_with_its_lot` (its payee `"  VANGUARD   TOTAL "` kept as `VANGUARD TOTAL`), which the fresh run didn't have. No stubs.
+
+Counts: killed 21, standing 0, queued 5, bug 2, still left 0 (28).
+
+Queued:
+- `moolakata.store.repos.ledger.x__typed_half__mutmut_20`: equivalent: `near[:3]` in place of `near[:2]` only adds a third gap, which nothing reads (`gap[0]`, `gap[1]`, `len(gap) > 1` are the same).
+- `moolakata.store.repos.ledger.x__loose_key__mutmut_4`: equivalent: `payee or "XXXX"` differs only for a payee that is the tool's placeholder text against none (note 13b); a blank and a missing payee still meet.
+- `moolakata.store.repos.ledger.x_search_instruments__mutmut_1`: mark: the default of 20 found is a tuning value no requirement names (note 14); the route takes the default.
+- `moolakata.store.repos.ledger.x_search_instruments__mutmut_6`: mark: as `_1`, the bound itself (no limit at all).
+- `moolakata.store.repos.ledger.x_search_instruments__mutmut_21`: equivalent: SQLite's `upper()` and `lower()` change only the letters A to Z, which `LIKE` matches in either case already, so `upper(name)`, `lower(name)` (and `name` itself) match a query the same; the `func.upper` does nothing under SQLite.
+
+Bug (each also shows killed in the proof: the change makes its xfail pass, which strict counts a failure):
+- `moolakata.store.repos.ledger.x__loose_key__mutmut_2`: bug: a file's row without an id is matched to the row there by its payee `lower()`ed, so a payee written with SS for its ß (`Bäckerei Hauptstraße`, `BÄCKEREI HAUPTSTRASSE`) is another payee and the row is added a second time; `casefold()` matches them. Test `test_repos_ledger_loose_key.py::test_a_payee_written_with_ss_for_its_sharp_s_is_the_same_payee` (xfail strict). The plain tests don't tell `upper()` from `lower()` (checked by a trial), so the xfail is what catches `_2`.
+- `moolakata.store.repos.ledger.x_search_instruments__mutmut_3`: bug: the query is upper-cased in Python (`SOCIÉTÉ`) but SQLite's `upper()` leaves a name's letters past A to Z (`SOCIéTé`) and `LIKE` folds only A to Z, so `Société Générale` isn't found by `Société` typed as written. Test `test_repos_ledger_search_instruments.py::test_a_name_with_a_letter_past_a_to_z_is_found_as_it_is_written` (xfail strict); as `_2`, the xfail is what catches `_3`.
+
+Killed (21): an import's transactions are its own (`txns_made_3`, `_5`, `_8`) and still there (`_4`, `_9`); a typed half is of the row's amount in cents (`typed_half_8`), up to the days away exactly (`_13`), the nearer of two (`_5`, `_7`, `_14`), none when two are as close (`_26`, `_27`, `_28`); the payee's spaces made single, none for none (`payee_1`, `_4`); an instrument found by its name (`search_instruments_15`, `_17`, `_20`), only those matching (`_11`), in symbol order (`_7`), never a deleted one (`_10`).
+
+Killed, with a line for the owner (note 3):
+- `txns_made` (all 5): remove: its one caller (`_apply_import`) asks, of an import just made, whether it made a row with an instrument, to work out wash sales; `any(t.instrumentId for t in added)` says that without the query, and no row of a new import is deleted yet.
+- `x_search_instruments__mutmut_10`: shape: no code deletes an instrument (the table is soft-deleting, the deleted filter is its only one: a scoped read shows a deleted instrument, checked), so the filter guards a row no save makes.
+
+Proof: `pguerrant/MoolaKata:48373686827`: killed 23, survived 5 (the five queued; the 23 are the 21 killed and the two bugs' changes, caught by their strict xfails). A scratch-copy trial of all 28 (the unchanged module passed and a deliberately broken one failed first) gave the same split beforehand.
+
+Doubts:
+1. The two bugs are small (letters past A to Z in a payee or an instrument's name) but real answers: a duplicate row from a file, an instrument not found by its name. If the owner rules `lower()` (and A-to-Z-only search) is the rule, each xfail becomes a plain pin of today's answer, which kills `_2` and `_3` the same.
+2. Batch 43 doubt 2 found that deleting a trade to close through the save is answered 200 even when it leaves a later trade to open meeting the contract held the other way; S3.2 refuses that for a trade's save, a move and a file, not a delete. If a delete should be refused too, it's a bug for the coordinator (no test written: it's not this batch's code).
+3. Batch 43 doubt 3's ruling assumed undoing an import; there is none in the code or the requirements. The xfail states the import's transactions include the stock trade its settling made; if undoing an import is meant as a feature to come, it's a `gap`, and the xfail's reason may want rewording when filed.
+4. `search_instruments`' route (`GET /ui/api/instruments`) is called by tests and no screen in `web/ui` (searched); the `mark:` lines for its bound assume it stays.
