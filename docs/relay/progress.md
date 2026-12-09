@@ -252,3 +252,18 @@ Proof: `pguerrant/MoolaKata:48341163380`: killed 33, survived 3 (the three queue
 Doubts:
 1. The Activity detail's `matched`, `changed` and `format` (`_119`–`_126`: their keys and the 0s) are pinned with the whole detail as `_apply_import` writes the same shape, so the entry says what the import did (S10.8), and counted killed, as other lanes pinned Activity detail whole. No screen reads them today (`ui/activity.render` reads only `added`); if you'd rather queue them `equivalent:` ("unread detail"), that moves 8 from killed to queued.
 2. The import and its kept rows are made in the database rather than by uploading a file (as `test_loans_routes.py` does), to keep the test under a second; the rows are built by `ledger.left_out`, the function the import itself uses.
+
+## Batch 42
+
+Store's re-run `repos/ledger.py` (note 42); `_add_row`, 40 survivors. The branch's `repos/ledger.py` is the same as 242f5840 (note 25). Note 43 confirms batch 41's Activity detail pinned whole.
+
+Files: `web/server/tests/test_repos_ledger_add_row.py` (new; 3 tests: `test_a_files_trade_row_is_kept_as_it_reads_with_its_lot`, `test_a_reward_is_a_lot_worth_its_coins_that_day_else_one_without_a_basis`, `test_a_deposit_to_a_retirement_account_is_a_contribution_of_its_year`, with helpers `_account`, `_instrument`, `_fields`, `_lot`). `_add_row` called directly (note 2) on real records made in the `unscoped` session (a brokerage on `hifo`, a crypto exchange, an IRA and a checking, each with an import; VTI and BTC instruments): every field of each transaction it makes and every lot. No stubs.
+
+Counts: killed 40, standing 0, queued 0, bug 0, still left 0 (40).
+
+Killed (40): the payee shown with its spaces made single and the file's own kept (`_7`, `_27`, `_46`); memo, price, dividend type, split ratio (`_9`, `_29`, `_12`, `_32`, `_14`, `_34`, `_15`, `_35`); fees as the file gives them, 0 for a trade it gives none (buy, sell, reinvest, reward), none for a dividend, split or deposit (`_13`, `_33`, `_49`–`_53`, `_55`); `createdById` (`_19`, note 13a); a sale's lot method the account's, a buy's none (`_57`); a retirement deposit's contribution year, none for a withdrawal or a checking deposit (`_21`, `_41`, `_59`, `_61`–`_64`); a lot for each buy, reinvestment and reward (`_70`–`_73`, `_76`, `_77`); a reward's basis its coins' value to the cent, missing without a price (`_79`–`_83`, `_85`).
+
+Proof: `pguerrant/MoolaKata:48347456077`: killed 40. A scratch-copy trial of all 40 (with batch 41's test too; the unchanged module passed, a deliberately broken one failed, and every changed module compiled) gave the same beforehand.
+
+Doubts:
+1. Plain fields like the payee and memo survived the run, so no test the run gave `_add_row` read them (why not, unchecked: the import tests mostly upload a file through a job). Settled by a direct call, which reaches every change in this process, not as `process:`.
