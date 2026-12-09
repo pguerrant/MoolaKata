@@ -401,3 +401,15 @@ Proof: `pguerrant/MoolaKata:47484942041` (success): killed 31, survived 6. Every
 Doubts:
 1. The bug (take_host_events 35 to 39) reads S15.7.4's "when" as the time the host ran the command, which Activity's time column should show; today a command run while the server was down shows the next unlock's time, and one run beside it up to a quarter of an hour late. The fix would date the entry from the queued `at` (and could then drop it from the detail).
 2. unlock 15 is killed on the lock state's `error` being null after a fresh re-encryption starts, not "": the locked screen itself reads it only as true or false, so the screen alone shows no difference.
+
+## Batch 53
+
+Files: `web/server/tests/test_runtime.py`.
+
+Counts (15): killed 15, standing 0, queued 0, bug 0, still left 0.
+
+Killed: _serve 13, 14, 6, 11, 15, 7, 12, 16, 17 (S15.6.5: every unlock is a check of the recovery phrase, in Activity as `key.unlocked`, by no one, for the admins, its text naming the key it opened by fingerprint, which Settings › Key Storage reads as a confirmation; read back through an admin's own scoped session and rendered through `ui/activity.render`); 20 to 25 (S17.7: in dev mode the serving hands its server and the `--seed` asked for, True or False, to dev mode's start-up, off the event loop; without dev mode none). The real `_serve` runs on the test server, its tasks and receipt reader started and stopped (no receipt waiting, so no worker process starts). Stand-in: `devmode.after_start`, recording what it was given (seeding the sample household is its own work, and slow). Each change was tried first on a scratch copy of runtime.py (notes 1, 30: an absolute PYTHONPATH, the unchanged copy passing and a broken one failing), giving the same split. runtime.py is the same at 849031dd and MojoKata main 45edfe7c (notes 25).
+
+Proof: `pguerrant/MoolaKata:48238096051` (success): killed 15. Every change counted killed shows killed.
+
+Doubts: none.
