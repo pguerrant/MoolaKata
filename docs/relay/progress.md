@@ -231,3 +231,24 @@ Doubts:
 1. The view table's key types, primary key and `Boolean` (`view_table_3`, `_4`, `_6`–`_8`, `_20`) are queued `equivalent:` since no reader asks them (as batch 28's doubt 3, nullable flags no reader asks), not killed by a direct test asserting the declaration. If you'd rather pin them as the view's shape ("the table's keys plus the two effective columns", its docstring), a test of `view_table` on a fresh table would kill all six.
 
 Lane 26's last batch: batches 24 to 33 are all settled.
+
+## Batch 41
+
+Store's re-run `repos/ledger.py` (note 42: from the fresh runs pguerrant 47450032123 + 48238275503 at 242f5840, not the round's records); `add_left_out`, 36 survivors. The branch's `repos/ledger.py` is the same as 242f5840 (note 25). Proofs on pguerrant/MoolaKata.
+
+Files: `web/server/tests/test_repos_ledger_add_left_out.py` (new; 1 test: `test_rows_added_from_those_left_out_are_the_files_rows_by_who_added_them`, with the helper `_loan_with_rows_left_out` and its own `frozen` fixture). Jane, her checking and her mortgage made through the routes; the import and its two kept rows (`ledger.left_out`, the module's own builder: a payment with the file's id and a memo, a draw with neither) written straight in the database, unscoped, in place of an OFX upload, which starts the reader's process and would make the test slow; Add Them through its route (`POST /ui/api/imports/{id}/left-out`); the result read back from the database and the Activity route. No stubs. About 0.9 s warm.
+
+Counts: killed 33, standing 0, queued 3, bug 0, still left 0 (36).
+
+Queued:
+- `moolakata.store.repos.ledger.x_add_left_out__mutmut_2`: equivalent: unread text: the `as_server` reason (note 4).
+- `moolakata.store.repos.ledger.x_add_left_out__mutmut_3`: equivalent: unread text, as `_2`.
+- `moolakata.store.repos.ledger.x_add_left_out__mutmut_97`: equivalent: `if rules else ()` only spares the loop when the person has no rules; `Rules.apply` then finds no rule (`first` is None) and changes nothing, so every row comes out the same.
+
+Killed (33): the row-unknown refusal's words "One of the 2 rows left out." (`_33`); a row on the start day fits (`_42`, `<=`); the row added keeps the file's id and memo (`_61`, `_63`, `_67`, `_69`); made by who added it (`_73`, `createdById`, note 13a) and the kept row let go by them (`_82`, `deletedById`); the import counts them on top of what it added, 2 + 2 = 4 (`_83`); the payment linked to its other half in the owner's checking (`_87`); the Activity entry's kind, actor, subject, owner and whole detail (`_101`–`_105`, `_109`–`_126`), and its text on the account's Activity, "Jane imported 2 new transactions into Home".
+
+Proof: `pguerrant/MoolaKata:48341163380`: killed 33, survived 3 (the three queued). A scratch-copy trial of all 36 (the unchanged module passed and a deliberately broken one failed first) gave the same split beforehand.
+
+Doubts:
+1. The Activity detail's `matched`, `changed` and `format` (`_119`–`_126`: their keys and the 0s) are pinned with the whole detail as `_apply_import` writes the same shape, so the entry says what the import did (S10.8), and counted killed, as other lanes pinned Activity detail whole. No screen reads them today (`ui/activity.render` reads only `added`); if you'd rather queue them `equivalent:` ("unread detail"), that moves 8 from killed to queued.
+2. The import and its kept rows are made in the database rather than by uploading a file (as `test_loans_routes.py` does), to keep the test under a second; the rows are built by `ledger.left_out`, the function the import itself uses.
