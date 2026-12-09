@@ -101,3 +101,49 @@ Walk test (coordinator, not a survivor): `test_a_money_market_funds_reinvested_i
 Proof: `pguerrant/MoolaKata:48265226725` (attempt 2; attempt 1 stopped in one stats job's setup on a 403 download, and the coordinator reran its failed jobs): killed 7 (every one counted killed), survived 6 (the standing and queued ones).
 
 Doubts for the coordinator: none.
+
+## Batch 22
+
+`taxes/dependents.py` and `taxes/panels.py`, 37 survivors in 14 functions, from the re-run of the stale modules at 849031dd. Note 25: both modules are the same at 849031dd, MojoKata main 45edfe7c and the branch's head. Stale: rerun: none.
+
+Files: `web/server/tests/test_tax_dependents_rules.py`; new `test_taxes_panels_reviews.py` and `test_taxes_panels_figures.py` (they import lane 23's helpers `db`, `_user`, `_acct`, `_book`, `_txn` from `test_taxpanels_savings.py` and `jane`, `short_sale` from `test_taxpanels_sales.py`, adding nothing to those files).
+
+Counts: killed 22, standing 0, queued 13, bug 2, still left 0 (37).
+
+Killed (scratch-copy trial: all 22 killed, each also with the xfail test left out; unchanged copy passes, broken copy fails):
+- `listed` 85: a joint book's children and grandchildren are listed oldest first (bea, dan, Cal), not by name (S10.10.7).
+- `form_8949` 27: another short sale in Alpha, read before Beta, flags Beta's short-sale loss (the short sales of every counted account, not the last read's).
+- `_option_reviews` 46, 49: an option's own opening is the opening in its own account on the day bought; the same option opened that day in an account not counted, and a close of it that day in its own, are not, so its opening is never its match, in both row orders (`reverse_unordered_selects`, note 16a).
+- `_option_reviews` 93, 94: shares bought back through a put assigned within 30 days of a loss are flagged `through-option` (only a call exercised was tested).
+- `_option_reviews` 124: a put assigned the day a short opened (before two calls sold its shares and shorted 100 more) is not the option that opened it: the put written again near the cover is flagged `option`.
+- `_option_reviews` 133: a call on XYZ assigned that day in another account is not the short's own option.
+- `_short_reviews` 12: a spouse's account with no short sale leaves the book's short sales near the loss (form_8949 with the spouse's account).
+- `_short_reviews` 30, 32: the review names the other short sale nearest the cover (7 days after, not 29 before).
+- `_cover_reviews` 36, 48: two loss sales near a cover are two reviews, each carrying its own row.
+- `_own_transfer_fee` 8, 9: a sale is a transfer's network fee only when its fitId marks it one; another sale naming a transfer, no sale and an unknown one are none (direct, hand-made rows), plus the shape line below (note 3).
+- `roth_allowed` 13: 3,990.50 in the phase-out is raised to 4,000, never rounded to the nearest $10.
+- `loans_panel` 41, 42: a purchase's points on a mortgage secured by its home with no value typed for PMI are read from its own loan's terms (the existing test stubs `terms_of`).
+- `residences` 37: a home sold with no residence periods is passed over, never the end of the list, in both row orders.
+- `_and` 9, 10, 14: "a, b, c, and d".
+
+Queued:
+- `x__in_order__mutmut_4`, `_5`, `_6`, `_7`: equivalent: anyone not a descendant is sorted only against others not descendants (the key before it parts them), so the four constants are the same in every key they meet.
+- `x_form_8949__mutmut_132`: equivalent: a lot at exactly its basis adds 0 to its sale's loss, and a stored wash sale's sale always has a lot at a loss (`washes.py` takes only those), so no loss read differs.
+- `x__own_transfer_fee__mutmut_3`: equivalent: `s.get(Transaction, None)` answers None, as the guard does.
+- `x__own_transfer_fee__mutmut_14`: equivalent: differs only for a fitId equal to the tool's placeholder "XXXX" (note 13b).
+- (beside killed `_own_transfer_fee` 8, 9) shape: every 8949 row it is asked about has its sale, and the only sales naming a transaction with a transfer are a fee's (bitcoin sync); others name an assignment or exercise, which has none.
+- `x__option_reviews__mutmut_134`: equivalent: the sale's own trade is of its instrument, and a sell that day of another stock is reached only through an option on another underlying, which `options_on([inst.id])` never offers (an adjusted contract on XYZ delivering only another stock is the one exception, and adjustment moves the underlying with the deliverable).
+- `x_retirement__mutmut_205`: equivalent: `amounts` is empty there (only the HSA branch, exclusive of it, adds), so `=` and `+=` give the same list.
+- `x_retirement__mutmut_309`, `xǁIssueǁ__post_init____mutmut_7`: remove: the `if amounts else note` / `if w.amounts else shown`: the API's `SaidText` sends a Said naming no amount as its text, and the export's `plain()` writes it the same, so a Said with no amounts is never seen apart from the str.
+- `x_roth_allowed__mutmut_1`: equivalent: at a MAGI exactly at the phase-out's start the cut is the whole limit, so both answer the limit for any limit that is a multiple of $10, as every year's IRS figure is (see doubts).
+- `x_deductions__mutmut_85`: equivalent: every amount's transaction is one of the year's counted rows (`by_id`; a loan payment counted only in the year, from its own account's rows) or None, so receipt links of other transactions are never asked about.
+
+Bug:
+- `x__option_reviews__mutmut_117`, `x__option_reviews__mutmut_119`: bug: a short sale's loss covered through a call exercised is flagged `through-option` with its own cover as the replacement (S3.8.2, S3.8.5.4, S3.8.5.5: the cover closes it, and the option whose end made it is the trade itself). Shown in the real flow too (a call assigned with none held, then a call bought and exercised: the panel's review names the cover's own day). Because the through-option check finds the cover first, the `Transaction.id == r.saleId` half of the short branch is never reached, which is why these survive. Test `test_a_short_covered_through_a_call_exercised_is_not_its_own_replacement` (xfail strict) in `test_taxes_panels_reviews.py`; once fixed, it also pins the `made` clause (the call bought within 30 days stays the trade's own).
+
+Proof: `pguerrant/MoolaKata:48275426299`: killed 22 (every one counted killed), survived 15 (the queued and bug ones).
+
+Doubts for the coordinator:
+- `roth_allowed` 1 as `equivalent:` holds for every shipped limit; an admin's correction to a limit not a multiple of $10 would differ, and there IRS worksheet 2-2 (line 3: zero or less, the full amount) agrees with the change (`<=`), not the code (which raises the whole limit to the next $10, past it). If the owner wants that pinned, it is a `bug:` with an xfail at `limit=7505`.
+- Lane 23's existing `test_a_short_sales_review_names_the_nearest_other_and_only_a_loss_is_flagged` has its nearest other short sale also the earliest, which is why `_short_reviews` 30 and 32 survived; mine adds the case where they differ.
+- The two API tests (`form_8949` 27, `_short_reviews` 12) take about 1.5 s each on the shared machine, as lane 23's panel tests do; everything else writes rows straight into the store.
