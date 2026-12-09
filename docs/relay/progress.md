@@ -169,3 +169,37 @@ Proof: `pguerrant/MoolaKata:48238528193`: killed 31, survived 2, not run 2 (`cre
 Doubts:
 1. As batches 27 and 28: the index name `ux_<Table>_<columns>` is pinned (`_1`, `_4`, `_8`, `_10` killed) since every revision creates the index under that name (`test_0078_...` reads `ux_User_username` back from a migrated database); with no name SQLAlchemy would name it `ix_<Table>_<columns>` from `NAMING`, drifting from the revisions.
 2. As batch 28's doubt 2: `unique_live` runs at import (table declarations), yet it is a plain function a test calls, so a direct test kills its changes in force; no `# pragma: no mutate`, nothing counted standing.
+
+## Batch 32
+
+Files: `web/server/tests/test_store.py` (1 test: `test_a_share_table_grants_its_item_to_one_user_or_group_once_at_a_class`). `shares._share_table` called at test time on a hand-made shareable `Thing` (`Seen.root("thing", "ThShr")`) in a fresh `MetaData` swapped in for `_base.metadata` (as batches 28 to 30); its `info` compared whole, the table created in an in-memory SQLite and judged by SQLite (`PRAGMA table_xinfo` of the share's own columns as a name-keyed map, `foreign_key_list` with each `on_delete`, `index_list`/`index_info` of every created index, the CHECK's name), then grants written: both grantees and neither refused at `ck_ThingShare_one_grantee`, a second live grant of an item to a user or a group refused, another item or another user taken, `includeReceipts` 0 when not given. No stubs. Note 36: no test of this lane states behaviour a walk decision (#838–#842, #755) changes.
+
+Counts: killed 153, standing 0, queued 20, bug 0, still left 0 (173).
+
+Queued:
+- `moolakata.store.tables.shares.x__share_table__mutmut_31`: equivalent: a column with a `ForeignKey` and no type takes its target's (every id is TEXT); SQLite gets the same `"targetId" TEXT` (as batch 27's `soft_delete_22`, note 18).
+- `moolakata.store.tables.shares.x__share_table__mutmut_35`: equivalent: as `_31` (type left out).
+- `moolakata.store.tables.shares.x__share_table__mutmut_49`: equivalent: as `_31`, for `userId`.
+- `moolakata.store.tables.shares.x__share_table__mutmut_52`: equivalent: as `_31`, for `userId` (left out).
+- `moolakata.store.tables.shares.x__share_table__mutmut_67`: equivalent: as `_31`, for `groupId`.
+- `moolakata.store.tables.shares.x__share_table__mutmut_70`: equivalent: as `_31`, for `groupId` (left out).
+- `moolakata.store.tables.shares.x__share_table__mutmut_85`: equivalent: as `_31`, for `accessClassId`.
+- `moolakata.store.tables.shares.x__share_table__mutmut_89`: equivalent: as `_31`, for `accessClassId` (left out).
+- `moolakata.store.tables.shares.x__share_table__mutmut_101`: equivalent: as `_31`, for `createdById`.
+- `moolakata.store.tables.shares.x__share_table__mutmut_104`: equivalent: as `_31`, for `createdById` (left out).
+- `moolakata.store.tables.shares.x__share_table__mutmut_33`: equivalent: `nullable=None` writes `NOT NULL` as `False` does, and Alembic's comparison sees no difference (as batch 28's `_kept_3`, note 18).
+- `moolakata.store.tables.shares.x__share_table__mutmut_87`: equivalent: as `_33`, for `accessClassId`.
+- `moolakata.store.tables.shares.x__share_table__mutmut_115`: equivalent: as `_33`, for `includeReceipts`.
+- `moolakata.store.tables.shares.x__share_table__mutmut_46`: equivalent: `ondelete="cascade"`: SQLite reads the action in any case (`foreign_key_list` gives `CASCADE`), note 18.
+- `moolakata.store.tables.shares.x__share_table__mutmut_65`: equivalent: as `_46`, for `userId`.
+- `moolakata.store.tables.shares.x__share_table__mutmut_83`: equivalent: as `_46`, for `groupId`.
+- `moolakata.store.tables.shares.x__share_table__mutmut_132`: equivalent: the one-grantee CHECK in lower case: SQLite reads keywords and column names in any case, so the same check (as batch 31's `unique_live_14`).
+- `moolakata.store.tables.shares.x__share_table__mutmut_133`: equivalent: as `_132`, in upper case.
+- `moolakata.store.tables.shares.x__share_table__mutmut_136`: equivalent: `Index(None, "userId")` takes `NAMING`'s `ix_<Table>_<column>`, the same name `ix_ThingShare_userId`.
+- `moolakata.store.tables.shares.x__share_table__mutmut_143`: equivalent: as `_136`, for `groupId`.
+
+Proof: `pguerrant/MoolaKata:48252038784`: killed 153, survived 20 (the 20 queued). A scratch-copy trial of all 173 (the change swapped into `shares._share_table` after import, as under mutmut; the unchanged function passed and a deliberately broken one failed first) gave the same split beforehand.
+
+Doubts:
+1. `_share_table` runs at import (the `SHARES` registry), yet it is a plain function a test calls, so a direct test kills its changes in force; no `# pragma: no mutate`, nothing counted standing (as batch 28's doubt 2).
+2. The two plain indexes (`ix_<Table>Share_userId`, `_groupId`) are pinned by name and column, as the unique ones are, since every revision creates them; they serve speed, not a rule, so if you'd rather treat them as tuning (note 14), the changes that only drop or empty one (`_15`, `_16`, `_27`, `_28`, `_137`, `_139`, `_144`, `_146`) would move to `mark:`. The rest of the index changes fail at the table's creation anyway.
