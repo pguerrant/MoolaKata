@@ -1223,3 +1223,120 @@ def test_a_direct_gifts_occasion_is_named_up_to_60_or_a_shipped_holiday(doe, occ
         assert r.status_code == 200, r.text
     else:
         assert [(e["field"], e["message"]) for e in r.json()["errors"]] == [("occasion", error)]
+
+
+# ---- A gift's fields, each refused at itself with its words (S7.8.1-3, R3.11) ----
+
+
+def _said_at(r) -> list[tuple[str, str, str]]:
+    assert r.status_code in (403, 404, 409, 422), r.text
+    return [(e["field"], e["code"], e["message"]) for e in r.json()["errors"]]
+
+
+def test_a_gift_refused_at_several_fields_says_why_at_each(doe):
+    """R3.11: every field refused at once, each with its code and words."""
+    r = make(doe.jane, "Gift", description=" ", status="lost", people=[], cost="-1",
+             link="nope", occasion="festivus")  # fmt: skip
+    assert _said_at(r) == [
+        ("description", "description-missing", "What it is."),
+        ("status", "status-invalid", "Idea, planned, bought, given, received."),
+        ("people", "people-missing", "Who it is for."),
+        ("cost", "amount-invalid", "Zero or more."),
+        ("link", "link-invalid", "A web address starting with https:// or http://."),
+        ("occasion", "occasion-invalid", "Birthday, wedding anniversary, a holiday, or one named."),
+    ]
+    r = make(doe.jane, "Gift", description="Kite", people=[doe.lisa], status="given")
+    assert _said_at(r) == [("occasionYear", "year-missing", "The year it is for.")]
+    r = make(doe.jane, "Gift", description="Kite", people=[doe.lisa], status="given",
+             occasionYear=1899)  # fmt: skip
+    assert _said_at(r) == [("occasionYear", "year-invalid", "A year from 1900 to 2126.")]
+
+
+def test_a_gift_within_a_plan_is_refused_at_each_field_another_kind_has(doe):
+    """S7.8.1, R3.11 (#755): within a plan a gift has no occasion of its own nor its name, is
+    never received, and is for the plan's receivers alone; each refused at itself, beside the
+    rest."""
+    kim = person(doe.jane, "Kim Doe")
+    p = plan(doe.jane, [doe.lisa], "holiday", holiday="christmas")
+    r = make(doe.jane, "Gift", description=" ", planId=p["id"], people=[doe.bart, kim],
+             occasion="birthday", occasionName="Party", status="received",
+             occasionYear=2025, receivers=[doe.jane_id])  # fmt: skip
+    assert _said_at(r) == [
+        ("description", "description-missing", "What it is."),
+        ("occasion", "not-of-kind", "Not a field of the kind chosen."),
+        ("occasionName", "not-of-kind", "Not a field of the kind chosen."),
+        ("status", "received-direct", "A gift received is a direct one."),
+        ("people", "not-a-receiver", "Bart Doe and Kim Doe aren't in this plan's receivers."),
+    ]
+
+
+@pytest.mark.parametrize("cost", ["0", "0.50"])
+def test_a_gifts_cost_is_zero_or_more(doe, cost):
+    """S7.8.1: a gift that cost nothing, or less than a dollar, has that cost."""
+    g = gift(doe.jane, people=[doe.lisa], status="given", occasionYear=2026, cost=cost)
+    assert g["cost"] == f"{float(cost):.2f}"
+
+
+def test_a_gift_kept_by_its_maker_out_of_its_plan_is_forbidden_to_another_giver(doe):
+    """S7.8.1: only its maker takes a gift out of its plan; another giver is forbidden (403)."""
+    p = plan(doe.jane, [doe.lisa], givers=[doe.jane_id, doe.john_id])
+    gift(doe.jane, planId=p["id"], people=[doe.lisa], description="Kite")
+    [seen] = doe.john.get("/ui/api/gifts").json()["items"]
+    r = change(doe.john, "Gift", seen, planId=None)
+    assert r.status_code == 403, r.text
+
+
+def test_a_gifts_purchase_needs_write_on_its_account_when_linked_and_not_after(doe):
+    """S7.8.1: linking a purchase needs write on its account, read alone is refused; a gift
+    keeping the purchase it has is changed by a giver who can't write that account, and
+    unlinked by its maker."""
+    from edits import share
+
+    card = new_account(doe.jane, name="Card", type="credit-card")
+    cats = {c["name"]: c["id"] for c in doe.jane.get("/ui/api/categories").json()["items"]}
+    # Already categorised, so linking it writes nothing to it: the check is the save's own.
+    t = add(doe.jane, card["id"], "-35.00", "2026-10-09", payee="Michaels",
+            categoryId=cats["Gifts"])  # fmt: skip
+    assert share(doe.jane, "account", card["id"], users={doe.john_id: "read"}).status_code == 200
+    r = make(doe.john, "Gift", description="Kite", people=[doe.lisa], status="bought",
+             occasionYear=2026, transactionId=t["id"])  # fmt: skip
+    assert r.status_code == 403, r.text
+    assert [(e["code"], e["message"]) for e in r.json()["errors"]] == [
+        ("share-read-only", "You can read this account but not change it.")
+    ]
+    p = plan(doe.jane, [doe.lisa], givers=[doe.jane_id, doe.john_id])
+    g = gift(doe.jane, planId=p["id"], people=[doe.lisa], status="bought", occasionYear=2026,
+             cost="35", transactionId=t["id"])  # fmt: skip
+    [seen] = doe.john.get("/ui/api/gifts").json()["items"]
+    seen = saved(change(doe.john, "Gift", seen, description="Red kite"))
+    g = saved(change(doe.jane, "Gift", seen, transactionId=None))
+    assert (g["description"], g["paid"]) == ("Red kite", None)
+
+
+def test_linking_a_purchase_that_isnt_there_says_so(doe):
+    from edits import new_id
+
+    r = make(doe.jane, "Gift", description="X", people=[doe.lisa], status="bought",
+             occasionYear=2026, transactionId=new_id("Txn"))  # fmt: skip
+    assert _said_at(r) == [("transactionId", "not-found", "No such transaction.")]
+
+
+def test_a_gift_keeps_a_store_trimmed_blanks_as_none_and_a_thank_you_only_once_received(doe):
+    """S7.8.1, S7.8.3: a store is kept trimmed and a blank store or note is none; a thank-you
+    is kept on a received gift (restated from lane 8's test for the rewritten check)."""
+
+    def kept(**kw):
+        g = gift(doe.jane, people=[doe.lisa], **kw)
+        return {k: g[k] for k in ("occasion", "occasionYear", "store", "notes", "thankYou")}
+
+    none = {"occasion": None, "occasionYear": None, "store": None, "notes": None,
+            "thankYou": False}  # fmt: skip
+    assert kept(store="  Michaels ", notes="") == {**none, "store": "Michaels"}
+    assert kept(store="   ", notes="Wrap it") == {**none, "notes": "Wrap it"}
+    got = {"occasionYear": 2025, "receivers": [doe.jane_id]}
+    assert kept(status="received", **got) == {**none, "occasionYear": 2025}
+    assert kept(status="received", thankYou=True, **got) == {
+        **none,
+        "occasionYear": 2025,
+        "thankYou": True,
+    }
