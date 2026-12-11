@@ -1427,3 +1427,92 @@ def test_a_linked_reader_of_a_plan_changes_none_of_its_gifts(doe):
         with pytest.raises(Problem) as e:
             _gift_editable(ctx, g["id"])
     assert (e.value.status, e.value.code) == (404, "not-found")
+
+
+# ---- What Activity keeps of a gift's changes (S7.8.8) ----
+
+
+def _entries(server, *kinds: str) -> list[tuple]:
+    """The stored entries of these kinds, oldest first: who did it, whose or what about, and
+    the detail kept (S10.8)."""
+    import json
+
+    from sqlalchemy import select
+
+    from moolakata.store.entities.core import Activity
+
+    with server.db.read(unscoped="test: the entries") as s:
+        rows = s.scalars(select(Activity).where(Activity.kind.in_(kinds))).all()
+        return [
+            (a.kind, a.actorId, a.subjectKind, a.subjectId, a.ownerId, json.loads(a.detail))
+            for a in sorted(rows, key=lambda a: (a.at, a.id))
+        ]
+
+
+def test_a_receiver_ticking_a_thank_you_is_kept_as_the_recorders_entry(doe):
+    """S7.8.3, S7.8.8: John, who received the scarf with Jane, ticks its thank-you: the entry
+    is the recorder's, John its actor, naming the thank-you alone; he changes nothing else."""
+    gran = person(doe.jane, "Candace Doe")
+    gift(doe.jane, people=[gran], description="Scarf", status="received", occasionYear=2025,
+         receivers=[doe.jane_id, doe.john_id])  # fmt: skip
+    [his] = doe.john.get("/ui/api/gifts").json()["items"]
+    r = change(doe.john, "Gift", his, notes="Lovely")
+    assert _said_at(r) == [
+        ("notes", "recorder-only", "Only whoever recorded it changes it; tick the thank-you.")
+    ]
+    saved(change(doe.john, "Gift", his, thankYou=True))
+    assert _entries(doe.server, "gift.changed") == [
+        ("gift.changed", doe.john_id, None, None, doe.jane_id,
+         {"gift": "Scarf", "changes": [["the thank-you", None, None]]}),
+    ]  # fmt: skip
+
+
+def test_a_purchase_linked_in_a_later_save_is_put_under_gifts_and_recorded(doe):
+    """S7.8.1, S7.8.4: a gift's cost linked to a purchase when changed, as when made: the
+    purchase goes under Gifts and the link is recorded for the account's owner."""
+    card = new_account(doe.jane, name="Card", type="credit-card")
+    t = add(doe.jane, card["id"], "-35.00", "2026-10-09", payee="Michaels")
+    g = gift(doe.jane, people=[doe.lisa], status="bought", occasionYear=2026, cost="35")
+    saved(change(doe.jane, "Gift", g, transactionId=t["id"]))
+    items = doe.jane.get("/ui/api/transactions", params={"account": card["id"]}).json()["items"]
+    cats = {c["id"]: c["name"] for c in doe.jane.get("/ui/api/categories").json()["items"]}
+    assert cats[next(x for x in items if x["id"] == t["id"])["categoryId"]] == "Gifts"
+    assert _entries(doe.server, "gift.purchase-linked") == [
+        ("gift.purchase-linked", doe.jane_id, "account", card["id"], doe.jane_id, {})
+    ]
+
+
+def test_a_gifts_people_changed_are_kept_by_name(doe):
+    """S7.8.8: who a gift is for, as it was and became, by name."""
+    g = gift(doe.jane, people=[doe.lisa], description="Kite")
+    clock.fix(T0 + dt.timedelta(seconds=1))  # Bart added after Lisa, so named after her
+    try:
+        saved(change(doe.jane, "Gift", g, people={"add": [doe.bart], "remove": []}))
+    finally:
+        clock.fix(T0)
+    [(*_, detail)] = _entries(doe.server, "gift.changed")
+    assert detail == {
+        "gift": "Kite",
+        "changes": [["who it is for", "Lisa Doe", "Lisa Doe, Bart Doe"]],
+    }
+
+
+def test_a_gift_put_into_moved_between_and_taken_out_of_plans_is_kept_for_each(doe):
+    """S7.8.1, S7.8.8: a direct gift put into a plan is that plan's entry and its maker's own;
+    moved to another, taken out of the one and put into the other; taken out to none, the
+    plan's entry and its maker's. A move names no change of its own besides."""
+    a = plan(doe.jane, [doe.lisa])
+    b = plan(doe.jane, [doe.lisa], "holiday", holiday="christmas")
+    g = gift(doe.jane, people=[doe.lisa], description="Kite")
+    g = saved(change(doe.jane, "Gift", g, planId=a["id"]))
+    g = saved(change(doe.jane, "Gift", g, planId=b["id"]))
+    saved(change(doe.jane, "Gift", g, planId=None))
+    j, bday, xmas = doe.jane_id, "Lisa Doe's birthday", "Christmas: Lisa Doe"
+    assert _entries(doe.server, "gift.put-in", "gift.taken-out", "gift.changed") == [
+        ("gift.put-in", j, "gift-plan", a["id"], None, {"plan": bday, "gift": "Kite"}),
+        ("gift.put-in", j, None, None, j, {"gift": "Kite", "plan": bday}),
+        ("gift.taken-out", j, "gift-plan", a["id"], None, {"plan": bday, "gift": "Kite"}),
+        ("gift.put-in", j, "gift-plan", b["id"], None, {"plan": xmas, "gift": "Kite"}),
+        ("gift.taken-out", j, "gift-plan", b["id"], None, {"plan": xmas, "gift": "Kite"}),
+        ("gift.taken-out", j, None, None, j, {"gift": "Kite", "plan": xmas}),
+    ]
