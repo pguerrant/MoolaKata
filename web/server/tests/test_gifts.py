@@ -997,3 +997,181 @@ def test_money_given_exactly_the_exclusion_is_not_flagged(doe):
     gift(doe.jane, people=[doe.lisa], description="Cash", status="given", cash=True,
          cost="19000.01", occasionYear=2026)  # fmt: skip
     assert _flagged(doe.jane) == [("Lisa Doe", "19000.01")]
+
+
+# ---- Deleting a person, at one instant (S7.8.6) ----
+
+
+def test_deleting_a_person_stamps_what_goes_at_its_instant_and_leaves_what_went_before(
+    doe, monkeypatch
+):
+    """S7.8.6, one save one instant: Sam's receiver places, budgets and ideas go at the
+    deletion's moment, each changed row's version moved on by one and its time with it; what
+    was taken off before (Sam out of one plan, one of his budgets, him off a shared idea)
+    keeps its own earlier stamp, and Lisa's budget stays."""
+    from sqlalchemy import select
+
+    from moolakata.store.entities.education import (
+        Gift,
+        GiftBudget,
+        GiftPerson,
+        GiftPlanReceiver,
+        Person,
+    )
+
+    sam = person(doe.jane, "Sam Lee", "male")
+    xmas = plan(doe.jane, [doe.lisa, sam], "holiday", holiday="christmas", budget="300",
+                budgets=[{"personId": sam, "amount": "50"}, {"personId": doe.lisa,
+                                                             "amount": "70"}])  # fmt: skip
+    left = plan(doe.jane, [doe.lisa, sam], "holiday", holiday="diwali")
+    saved(change(doe.jane, "GfPln", left, receivers={"add": [], "remove": [sam]}))
+    later = make(doe.jane, "GfBdg", planId=xmas["id"], personId=sam, year=2027, amount="60")
+    assert remove(doe.jane, "GfBdg", later.json()).status_code == 200
+    kite = gift(doe.jane, people=[sam], description="Kite")
+    puzzle = gift(doe.jane, people=[doe.lisa, sam], description="Puzzle")
+    drum = gift(doe.jane, people=[doe.lisa, sam], description="Drum")
+    saved(change(doe.jane, "Gift", drum, people={"add": [], "remove": [sam]}))
+
+    name = {sam: "Sam", doe.lisa: "Lisa", None: "plan", xmas["id"]: "xmas",
+            left["id"]: "diwali", kite["id"]: "kite", puzzle["id"]: "puzzle",
+            drum["id"]: "drum"}  # fmt: skip
+
+    def rows(s):
+        budgets = s.scalars(select(GiftBudget).where(GiftBudget.planId == xmas["id"]))
+        places = s.scalars(select(GiftPlanReceiver).where(GiftPlanReceiver.personId == sam))
+        links = s.scalars(select(GiftPerson).where(GiftPerson.personId == sam))
+        k = s.get(Gift, kite["id"])
+        return {
+            **{f"budget {name[b.personId]} {b.year}":
+               (b.deletedAt, b.deletedById, b.version, b.updatedAt) for b in budgets},
+            **{f"place {name[x.planId]}": (x.deletedAt, x.deletedById) for x in places},
+            **{f"on {name[x.giftId]}": (x.deletedAt, x.deletedById) for x in links},
+            "kite": (k.deletedAt, k.version, k.updatedAt),
+        }  # fmt: skip
+
+    with doe.server.db.read(unscoped="test: the rows before") as s:
+        before = rows(s)
+    ticks = iter(T0 + dt.timedelta(hours=1, microseconds=i) for i in range(10**6))
+    monkeypatch.setattr(clock, "now", lambda: next(ticks))
+    _delete(doe.jane, sam)
+    monkeypatch.setattr(clock, "now", lambda: T0)
+    with doe.server.db.read(unscoped="test: the rows after") as s:
+        at = s.get(Person, sam).deletedAt
+        after = rows(s)
+    j = doe.jane_id
+    assert at > T0
+    assert after == {
+        "budget plan 2026": before["budget plan 2026"],
+        "budget Lisa 2026": before["budget Lisa 2026"],
+        "budget Sam 2026": (at, j, before["budget Sam 2026"][2] + 1, at),
+        "budget Sam 2027": before["budget Sam 2027"],
+        "place xmas": (at, j),
+        "place diwali": before["place diwali"],
+        "on puzzle": (at, j),
+        "on drum": before["on drum"],
+        "on kite": before["on kite"],
+        "kite": (at, before["kite"][1] + 1, at),
+    }
+    assert before["budget Sam 2027"][0] == before["place diwali"][0] == T0
+    assert before["on drum"][0] == T0
+
+
+# ---- A gift as it is read (S7.8.1) ----
+
+
+def test_a_change_is_said_as_nothing_when_blank_and_a_list_comma_joined():
+    """S7.8.8: Activity says what a field was and became; a blank or an empty list is
+    nothing, a list its items joined."""
+    from moolakata.ui.gifts import _said
+
+    assert [_said(v) for v in (None, "", [], ["a", "b"], 3, "x")] == [
+        None, None, None, "a, b", "3", "x"
+    ]  # fmt: skip
+
+
+def test_a_gift_is_read_with_every_field_it_holds(doe):
+    p = plan(doe.jane, [doe.lisa])
+    g = gift(doe.jane, planId=p["id"], people=[doe.lisa], description="Kite", status="bought",
+             occasionYear=2026, cost="35", store="Toy Barn", notes="Red one")  # fmt: skip
+    d = gift(doe.jane, people=[doe.bart], description="Drum", occasion="birthday")
+    assert [(x["planId"], x["occasion"], x["cost"], x["store"], x["notes"]) for x in (g, d)] == [
+        (p["id"], None, "35.00", "Toy Barn", "Red one"),
+        (None, "birthday", None, None, None),
+    ]
+
+
+def test_a_gifts_purchase_is_its_own_transaction_named_by_its_id(doe):
+    """S7.8.1: a gift's cost linked to its transaction shows that one, among others."""
+    card = new_account(doe.jane, name="Card", type="credit-card")
+    add(doe.jane, card["id"], "-9.00", "2026-10-01", payee="Cafe")
+    t = add(doe.jane, card["id"], "-35.00", "2026-10-09", payee="Michaels")
+    g = gift(doe.jane, people=[doe.lisa], status="bought", occasionYear=2026, cost="35",
+             transactionId=t["id"])  # fmt: skip
+    assert g["paid"] == {
+        "transactionId": t["id"],
+        "date": "2026-10-09",
+        "amount": "-35.00",
+        "payee": "Michaels",
+        "accountName": "Card",
+    }
+    items = doe.jane.get("/ui/api/transactions", params={"account": card["id"]}).json()["items"]
+    r = remove(doe.jane, "Txn", next(x for x in items if x["id"] == t["id"]))
+    assert r.status_code == 200, r.text
+    [seen] = doe.jane.get("/ui/api/gifts").json()["items"]
+    assert seen["paid"] is None
+
+
+def test_a_gifts_receipt_is_read_with_what_each_reader_holds_of_it_and_its_link(doe):
+    """S7.8.1, S9: a gift's receipt shows what the reader may do with it: its owner all of it,
+    another giver of the plan writes it but doesn't delete it; and its link to the gift, as
+    each may change it."""
+    p = plan(doe.jane, [doe.lisa], givers=[doe.jane_id, doe.john_id])
+    g = gift(doe.jane, planId=p["id"], people=[doe.lisa], status="given", occasionYear=2026)
+    up = doe.jane.post(
+        "/ui/api/receipts", files={"file": ("r.pdf", b"%PDF-1.4 r", "application/pdf")}
+    ).json()
+    saved(change(doe.jane, "Gift", g, receiptIds={"add": [up["id"]], "remove": []}))
+    held = {}
+    for who, c in (("jane", doe.jane), ("john", doe.john)):
+        [d] = c.get("/ui/api/gifts").json()["items"][0]["documents"]
+        held[who] = (d["access"], [(x["label"], x["access"]) for x in d["links"]])
+    link = {"mine": False, "writable": True, "deletable": True, "shareable": False,
+            "configurable": False}  # fmt: skip
+    assert held == {
+        "jane": (
+            {"mine": True, "writable": True, "deletable": True, "shareable": False,
+             "configurable": False},
+            [("The gift Watercolour set", link)],
+        ),
+        "john": (
+            {"mine": False, "writable": True, "deletable": False, "shareable": False,
+             "configurable": False},
+            [("The gift Watercolour set", link)],
+        ),
+    }  # fmt: skip
+
+
+def test_a_direct_gifts_activity_is_its_makers_alone(doe):
+    """S7.8.8: a direct gift's entries are its maker's: Jane reads hers, John none; the
+    stored entry is hers."""
+    import json
+
+    from sqlalchemy import select
+
+    from moolakata.store.entities.core import Activity
+
+    gift(doe.jane, people=[doe.lisa], description="Kite")
+
+    def texts(c):
+        return [a["text"] for a in c.get("/ui/api/activity").json()["items"]]
+
+    assert [x for x in texts(doe.jane) if "Kite" in x] == ["Jane added the gift “Kite”"]
+    assert [x for x in texts(doe.john) if "Kite" in x] == []
+    with doe.server.db.read(unscoped="test: the entry") as s:
+        [a] = s.scalars(select(Activity).where(Activity.kind == "gift.made")).all()
+        assert (a.actorId, a.ownerId, a.subjectKind, json.loads(a.detail)) == (
+            doe.jane_id,
+            doe.jane_id,
+            None,
+            {"gift": "Kite"},
+        )
