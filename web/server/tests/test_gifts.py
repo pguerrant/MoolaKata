@@ -705,3 +705,126 @@ def test_a_cash_gift_paid_from_ones_account_is_ones_own_money_whoever_made_it(do
          cash=True, cost="20000", occasionYear=2026, transactionId=t["id"])  # fmt: skip
     assert _flagged(doe.jane) == [("Lisa Doe", "20000.00")]
     assert _flagged(doe.john) == []
+
+
+# ---- A plan's people and its date (S7.7.1, S7.8.6) ----
+
+
+def _named_against_ids(c, first: str, last: str) -> tuple[str, str]:
+    """Two people whose ids sort the other way round from their names: `first` by name has
+    the larger id, so an order by id alone shows."""
+    a, b = sorted((person(c, "One Lee", "male"), person(c, "Two Lee", "male")))
+    for pid, name in ((a, last), (b, first)):
+        saved(change(c, "Persn", c.get(f"/ui/api/persons/{pid}").json(), name=name))
+    return b, a
+
+
+def test_a_past_plan_names_only_its_receivers_who_were_deleted_by_name(doe):
+    """S7.8.6: a plan whose last receivers were deleted names them, by name, as *(deleted)*;
+    a receiver taken out of it earlier, still a live person, is no longer one of them."""
+    al, sam = _named_against_ids(doe.jane, "Al Lee", "Sam Lee")
+    p = plan(doe.jane, [doe.lisa, al, sam], "holiday", holiday="christmas")
+    saved(change(doe.jane, "GfPln", p, receivers={"add": [], "remove": [doe.lisa]}))
+    _delete(doe.jane, sam)
+    _delete(doe.jane, al)
+    past = read(doe.jane, p["id"])
+    assert (past["past"], past["title"], [x["id"] for x in past["people"]]) == (
+        True,
+        "Christmas: Al Lee (deleted) and Sam Lee (deleted)",
+        [al, sam],
+    )
+
+
+def test_a_plans_receivers_are_named_by_name_and_only_a_couple_men_first(doe):
+    """S10.10.7: a holiday plan's people by name, whatever their sex; only a wedding
+    anniversary's couple is named man first."""
+    amy = person(doe.jane, "Amy Doe")
+    p = plan(doe.jane, [doe.bart, amy], "holiday", holiday="christmas")
+    assert (p["receivers"], p["title"]) == ([amy, doe.bart], "Christmas: Amy Doe and Bart Doe")
+
+
+def test_a_persons_wedding_is_their_marriage_only_while_it_holds(doe, admin_client):
+    """Gifts' People shows the start of the marriage a person is in: one that ended shows
+    none (S7.7.1)."""
+    from test_people import relate
+
+    ann, bob = person(doe.jane, "Ann Roe"), person(doe.jane, "Bob Roe", "male")
+    relate(admin_client, *sorted((ann, bob)), "spouse", fromDate="2001-05-05", toDate="2010-01-01")
+    rows = {x["id"]: x["wedding"] for x in doe.jane.get("/ui/api/persons").json()["items"]}
+    assert (rows[ann], rows[bob], rows[doe.jane_p]) == (None, None, "2009-06-14")
+
+
+def test_a_birthday_without_its_day_gives_its_plan_no_date(doe):
+    """S7.7.1: a birthday plan has a date only once its person has a whole birthday, month
+    and day; a row holding the month alone gives none (a second guard, the save's beside)."""
+    from moolakata.store.entities.education import Person
+
+    p = plan(doe.jane, [doe.lisa])
+    with doe.server.db.tx(unscoped="test: a birthday without its day") as s:
+        s.get(Person, doe.lisa).birthDay = None
+    r = doe.jane.get(f"/ui/api/gift-plans/{p['id']}")
+    assert (r.status_code, r.json()["next"]) == (200, None)
+
+
+def test_a_wedding_anniversary_comes_first_a_year_after_the_wedding(doe, admin_client):
+    """S7.7.1: a couple married today has their first anniversary a year from now, never
+    one today counting none."""
+    from test_people import relate
+
+    ann, bob = person(doe.jane, "Ann Roe"), person(doe.jane, "Bob Roe", "male")
+    relate(admin_client, *sorted((ann, bob)), "spouse", fromDate="2026-10-11")
+    assert plan(doe.jane, [ann, bob], "wedding")["next"] == {
+        "date": "2027-10-11",
+        "days": 365,
+        "turns": 1,
+    }
+
+
+def test_a_holiday_past_its_shipped_table_gives_its_plan_no_date(doe):
+    """S7.7.2: a lunar holiday's dates come from a shipped table; in a year past it the plan
+    has no date until the table is updated. (Five years on, Jane signs in again.)"""
+    p = plan(doe.jane, [doe.lisa], "holiday", holiday="diwali")
+    assert p["next"]["date"] == "2026-11-08"
+    clock.fix(dt.datetime(2031, 1, 5, 12, tzinfo=dt.UTC))
+    try:
+        r = sign_in(doe.server, "jane").get(f"/ui/api/gift-plans/{p['id']}")
+    finally:
+        clock.fix(T0)
+    assert r.status_code == 200, r.text
+    assert r.json()["next"] is None
+
+
+def test_an_occasion_today_is_the_plans_next_date(doe):
+    """S7.7.3: an occasion falling today is still the next one, 0 days away."""
+    kim = person(doe.jane, "Kim Doe", birthMonth=10, birthDay=11, birthYear=2010)
+    assert plan(doe.jane, [kim])["next"] == {"date": "2026-10-11", "days": 0, "turns": 16}
+
+
+# ---- A received gift's receivers (S7.8.3) ----
+
+
+def test_a_received_gifts_receivers_are_read_for_it_alone_and_a_removed_one_has_gone(doe):
+    """S7.8.3: each received gift names its own receivers, whichever gifts are read beside it;
+    one taken off it no longer receives it nor sees it."""
+    gran = person(doe.jane, "Candace Doe")
+    base = {"people": [gran], "status": "received", "occasionYear": 2025}
+    scarf = gift(doe.jane, description="Scarf", receivers=[doe.jane_id, doe.john_id], **base)
+    gift(doe.jane, description="Hat", receivers=[doe.jane_id], **base)
+    gift(doe.jane, people=[doe.lisa], description="Kite", status="given", occasionYear=2026)
+    assert gifts_of(doe.jane, status="given") == ["Kite"]
+    scarf = saved(change(doe.jane, "Gift", scarf, receivers={"add": [], "remove": [doe.john_id]}))
+    assert scarf["receivers"] == [doe.jane_id]
+    assert gifts_of(doe.john) == []
+
+
+@pytest.mark.parametrize("stored", ["holiday:festivus", "holiday:x:christmas"])
+def test_a_direct_gifts_holiday_no_longer_shipped_reads_as_an_occasion(doe, stored):
+    """S7.7.2: a direct gift's holiday is one of the shipped list, refused otherwise at Save;
+    a row holding another (a second guard beside the save's) reads as *An occasion*."""
+    from moolakata.store.entities.education import Gift
+
+    g = gift(doe.jane, people=[doe.lisa], occasion="holiday:christmas")
+    with doe.server.db.tx(unscoped="test: a holiday not shipped") as s:
+        s.get(Gift, g["id"]).occasion = stored
+    [seen] = doe.jane.get("/ui/api/gifts").json()["items"]
+    assert seen["occasionLabel"] == "An occasion"
