@@ -1175,3 +1175,51 @@ def test_a_direct_gifts_activity_is_its_makers_alone(doe):
             None,
             {"gift": "Kite"},
         )
+
+
+# ---- A plan's couple and its linked readers (S7.7.1, S7.8.5) ----
+
+
+def test_a_wedding_plans_couple_is_married_to_each_other_not_to_anyone(doe):
+    """S7.7.1: John is married, to Jane: John and Bart are no couple."""
+    r = make(doe.jane, "GfPln", occasion="wedding", receivers=[doe.john_p, doe.bart])
+    assert refused(r) == [("receivers", "wedding-couple")]
+
+
+def test_a_linked_reader_is_refused_only_for_a_receiver_who_is_a_user_on_their_server(doe):
+    """S7.8.5, S11.5.2: a plan for John, a user here, may go to Ann on a linked server; one
+    for Lisa may too once Lisa's user there has been deleted."""
+    from test_gift_edges import _linked
+
+    from moolakata.ids import SYSTEM
+    from moolakata.store.entities.users import User
+
+    there = _linked(doe.server, "ann", "lisa")
+    with doe.server.db.tx(unscoped="test: Lisa was their user, deleted since") as s:
+        u = s.get(User, there["lisa"])
+        u.personId = doe.lisa
+        u.mark_deleted(SYSTEM, T0)
+    plan(doe.jane, [doe.john_p], "holiday", holiday="christmas", readers=[there["ann"]])
+    plan(doe.jane, [doe.lisa], readers=[there["ann"]])
+
+
+# ---- A direct gift's occasion (S7.8.1) ----
+
+
+@pytest.mark.parametrize(
+    ("occasion", "name", "error"),
+    [
+        ("custom", "x" * 60, None),
+        ("custom", "x" * 61, "What the occasion is, up to 60."),
+        ("custom", " ", "What the occasion is, up to 60."),
+        ("holiday:x:christmas", None, "Birthday, wedding anniversary, a holiday, or one named."),
+        ("holiday:christmas", None, None),
+    ],
+)
+def test_a_direct_gifts_occasion_is_named_up_to_60_or_a_shipped_holiday(doe, occasion, name, error):
+    r = make(doe.jane, "Gift", description="Kite", people=[doe.lisa], occasion=occasion,
+             occasionName=name)  # fmt: skip
+    if error is None:
+        assert r.status_code == 200, r.text
+    else:
+        assert [(e["field"], e["message"]) for e in r.json()["errors"]] == [("occasion", error)]
