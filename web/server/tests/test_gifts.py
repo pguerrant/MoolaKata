@@ -828,3 +828,172 @@ def test_a_direct_gifts_holiday_no_longer_shipped_reads_as_an_occasion(doe, stor
         s.get(Gift, g["id"]).occasion = stored
     [seen] = doe.jane.get("/ui/api/gifts").json()["items"]
     assert seen["occasionLabel"] == "An occasion"
+
+
+# ---- Upcoming occasions (S7.7.3) ----
+
+
+def _upcoming(c) -> list[dict]:
+    return c.get("/ui/api/gifts/upcoming").json()["items"]
+
+
+def test_an_occasions_alert_says_today_tomorrow_or_in_so_many_days(doe, server):
+    """S7.7.3: an occasion inside its lead time alerts its givers, *today*, *tomorrow* or
+    *in 2 days*; one falling today is still upcoming."""
+    from test_gift_edges import occasions
+
+    from moolakata import alerts
+
+    for name, day in (("Recital", 11), ("Play", 12), ("Match", 13)):
+        plan(doe.jane, [doe.lisa], "custom", name=name, month=10, day=day)
+    assert [u["days"] for u in _upcoming(doe.jane)] == [0, 1, 2]
+    alerts.evaluate(server)
+    assert sorted(occasions(server)[doe.jane_id]) == [
+        "Match: Lisa Doe in 2 days: no gift yet",
+        "Play: Lisa Doe tomorrow: no gift yet",
+        "Recital: Lisa Doe today: no gift yet",
+    ]
+
+
+def test_a_linked_reader_has_no_upcoming_occasions_from_a_plan_they_read(doe):
+    """S7.7.3: upcoming occasions are the plans the reader gives in; a linked server's user
+    who reads a plan gives in none."""
+    from test_gift_edges import _linked
+
+    from moolakata import gifts
+
+    there = _linked(doe.server, "ann")
+    plan(doe.jane, [doe.lisa], readers=[there["ann"]])
+    with doe.server.db.read(user=there["ann"]) as s:
+        assert [x.id for x in gifts.visible_plans(s, there["ann"])] != []
+        assert gifts.upcoming(s, there["ann"], dt.date(2026, 10, 11)) == []
+
+
+def test_an_occasion_early_next_year_is_upcoming_late_this_year(doe):
+    """S7.7.3: on 15 November the next 60 days run into January: a plan dated 5 January is
+    upcoming, the next year's date."""
+    plan(doe.jane, [doe.lisa], "custom", name="Twelfth Night", month=1, day=5)
+    clock.fix(dt.datetime(2026, 11, 15, 12, tzinfo=dt.UTC))
+    try:
+        got = _upcoming(sign_in(doe.server, "jane"))
+    finally:
+        clock.fix(T0)
+    assert [(u["title"], u["date"], u["days"]) for u in got] == [
+        ("Twelfth Night: Lisa Doe", "2027-01-05", 51)
+    ]
+
+
+def test_an_occasion_with_nothing_planned_has_planned_a_decimal_zero(doe):
+    """What an occasion's gifts cost so far is money, a Decimal, even with none."""
+    from decimal import Decimal
+
+    from moolakata import gifts
+
+    plan(doe.jane, [doe.lisa])
+    with doe.server.db.read(user=doe.jane_id) as s:
+        [u] = gifts.upcoming(s, doe.jane_id, dt.date(2026, 10, 11))
+    assert (type(u.planned), u.planned) == (Decimal, Decimal(0))
+
+
+def test_an_occasion_exactly_its_lead_time_away_is_inside_it(doe):
+    """S7.7.3: Lisa's birthday is 9 days off: a lead time of 9 days has reached it."""
+    plan(doe.jane, [doe.lisa], leadDays=9)
+    assert _upcoming(doe.jane)[0]["inLead"] is True
+
+
+# ---- Spending and the gift-tax flag (S7.8.4, S7.8.7) ----
+
+
+def _spending(c, year: int = 2026) -> dict:
+    return c.get("/ui/api/gifts/spending", params={"year": year}).json()
+
+
+def _one_by_one(makers) -> None:
+    """Records made a second apart, in this order, so they are read in it (createdAt)."""
+    for n, f in enumerate(makers, start=1):
+        clock.fix(T0 + dt.timedelta(seconds=n))
+        f()
+    clock.fix(T0)
+
+
+def test_spending_counts_every_spent_gift_whatever_comes_before_it(doe):
+    """S7.8.4: an idea and another year's gift read first don't end the count: each spent
+    gift counts in its own year."""
+    _one_by_one([
+        lambda: gift(doe.jane, people=[doe.lisa], description="Idea", cost="99"),
+        lambda: gift(doe.jane, people=[doe.lisa], description="Kite", status="given",
+                     occasionYear=2025, cost="5"),
+        lambda: gift(doe.jane, people=[doe.lisa], description="Book", status="given",
+                     occasionYear=2026, cost="20"),
+    ])  # fmt: skip
+    sp = _spending(doe.jane)
+    assert sp["byYear"] == [{"label": "2025", "amount": "5.00"},
+                            {"label": "2026", "amount": "20.00"}]  # fmt: skip
+    assert [(x["person"]["name"], x["spent"]) for x in sp["byPerson"]] == [("Lisa Doe", "20.00")]
+
+
+def test_spending_by_occasion_sums_each_and_ties_go_by_label(doe):
+    """S7.8.4: a direct gift with no occasion counts under *Other*; each occasion's gifts are
+    summed; occasions by amount, most first, a tie by label."""
+    _one_by_one([
+        lambda: gift(doe.jane, people=[doe.lisa], description="Thing", status="bought",
+                     occasionYear=2026, cost="10"),
+        lambda: gift(doe.jane, people=[doe.lisa], description="Thing", status="bought",
+                     occasionYear=2026, cost="5"),
+        lambda: gift(doe.jane, people=[doe.bart], description="Drum", status="bought",
+                     occasionYear=2026, occasion="birthday", cost="15"),
+    ])  # fmt: skip
+    assert _spending(doe.jane)["byOccasion"] == [
+        {"label": "Birthday", "amount": "15.00"},
+        {"label": "Other", "amount": "15.00"},
+    ]
+
+
+def test_a_529_shared_with_the_user_is_no_gift_of_theirs(doe):
+    """S7.8.7: only the user's own 529s count as their gifts: John's 529 for Lisa, shared
+    with Jane, counts as John's."""
+    from edits import share
+
+    acct = new_account(doe.john, name="Lisa's 529", type="529")
+    saved(plan529(doe.john, acct["id"], beneficiaryId=doe.lisa))
+    assert make(doe.john, "Cntrb", accountId=acct["id"], date="2026-03-01",
+                amount="20000").status_code == 200  # fmt: skip
+    assert share(doe.john, "account", acct["id"], users={doe.jane_id: "write"}).status_code == 200
+    assert _flagged(doe.john) == [("Lisa Doe", "20000.00")]
+    assert _flagged(doe.jane) == []
+
+
+def test_a_deleted_529s_contributions_are_no_gift(doe):
+    acct = new_account(doe.jane, name="Lisa's 529", type="529")
+    saved(plan529(doe.jane, acct["id"], beneficiaryId=doe.lisa))
+    assert make(doe.jane, "Cntrb", accountId=acct["id"], date="2026-03-01",
+                amount="20000").status_code == 200  # fmt: skip
+    assert _flagged(doe.jane) == [("Lisa Doe", "20000.00")]
+    acct = doe.jane.get(f"/ui/api/accounts/{acct['id']}").json()
+    assert remove(doe.jane, "Acct", acct).status_code == 200
+    assert _flagged(doe.jane) == []
+
+
+def test_a_529_for_oneself_read_first_leaves_the_others_counted(doe):
+    """S7.8.7: the user's own 529 is no gift; their 529 for Lisa after it still is."""
+    made = {}
+    _one_by_one([
+        lambda: made.update(mine=new_account(doe.jane, name="My 529", type="529")),
+        lambda: saved(plan529(doe.jane, made["mine"]["id"], beneficiaryId=doe.jane_p)),
+        lambda: made.update(hers=new_account(doe.jane, name="Lisa's 529", type="529")),
+        lambda: saved(plan529(doe.jane, made["hers"]["id"], beneficiaryId=doe.lisa)),
+    ])  # fmt: skip
+    mine, hers = made["mine"], made["hers"]
+    for a in (mine, hers):
+        assert make(doe.jane, "Cntrb", accountId=a["id"], date="2026-03-01",
+                    amount="20000").status_code == 200  # fmt: skip
+    assert _flagged(doe.jane) == [("Lisa Doe", "20000.00")]
+
+
+def test_money_given_exactly_the_exclusion_is_not_flagged(doe):
+    """S7.8.7: flagged only above the annual exclusion (19,000 in 2026), not at it."""
+    gift(doe.jane, people=[doe.bart], description="Cash", status="given", cash=True,
+         cost="19000", occasionYear=2026)  # fmt: skip
+    gift(doe.jane, people=[doe.lisa], description="Cash", status="given", cash=True,
+         cost="19000.01", occasionYear=2026)  # fmt: skip
+    assert _flagged(doe.jane) == [("Lisa Doe", "19000.01")]
