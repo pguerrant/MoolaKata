@@ -1340,3 +1340,90 @@ def test_a_gift_keeps_a_store_trimmed_blanks_as_none_and_a_thank_you_only_once_r
         "occasionYear": 2025,
         "thankYou": True,
     }
+
+
+# ---- Who changes a gift, and a received gift's receivers (S7.8.1, S7.8.3) ----
+
+
+def test_a_gift_in_a_plan_one_doesnt_give_in_is_no_such_plan(doe):
+    p = plan(doe.jane, [doe.lisa])
+    r = make(doe.john, "Gift", description="X", planId=p["id"], people=[doe.lisa])
+    assert (r.status_code, _said_at(r)) == (
+        404,
+        [("planId", "not-found", "No such gift plan.")],
+    )
+
+
+def test_a_gift_one_neither_writes_nor_received_is_not_found_to_change(doe, server):
+    make_user(server, "dave", sex="male")
+    dave = sign_in(server, "dave")
+    g = gift(doe.jane, people=[doe.lisa])
+    r = change(dave, "Gift", g, description="Mine now")
+    assert r.status_code == 404, r.text
+    assert [(e["field"], e["code"], e["message"], e["id"]) for e in r.json()["errors"]] == [
+        (None, "not-found", "Not found", g["id"])
+    ]
+
+
+def test_a_received_gifts_receivers_are_its_recorder_and_active_local_users_with_why(doe):
+    """S7.8.3: its recorder is one of them; another is an active user of this household, not a
+    linked server's; a receiver it names already stays though no longer active (R3.14)."""
+    from test_gift_edges import _linked
+
+    from moolakata.store.entities.users import User
+
+    there = _linked(doe.server, "ann")
+    gran = person(doe.jane, "Candace Doe")
+    base = {"description": "Scarf", "people": [gran], "status": "received", "occasionYear": 2025}
+    r = make(doe.jane, "Gift", **base, receivers=[doe.john_id])
+    assert _said_at(r) == [("receivers", "recorder-receives", "Whoever records it is one of them.")]
+    r = make(doe.jane, "Gift", **base, receivers=[doe.jane_id, there["ann"]])
+    assert _said_at(r) == [("receivers", "receiver-invalid", "A user of this household.")]
+    g = gift(doe.jane, **base, receivers=[doe.jane_id])
+    r = change(doe.jane, "Gift", g, receivers={"add": [there["ann"]], "remove": []})
+    assert _said_at(r) == [("receivers", "receiver-invalid", "A user of this household.")]
+    g = gift(doe.jane, **base, receivers=[doe.jane_id, doe.john_id])
+    with doe.server.db.tx(unscoped="test: John leaves") as s:
+        s.get(User, doe.john_id).active = False
+    assert saved(change(doe.jane, "Gift", g, description="Wool scarf"))["receivers"] == [
+        doe.jane_id,
+        doe.john_id,
+    ]
+
+
+def test_a_purchase_linked_by_a_giver_is_recorded_for_its_accounts_owner(doe):
+    """S7.8.1: linking a purchase is recorded in Activity, the account's owner's entry."""
+    from edits import share
+    from sqlalchemy import select
+
+    from moolakata.store.entities.core import Activity
+
+    card = new_account(doe.jane, name="Card", type="credit-card")
+    assert share(doe.jane, "account", card["id"], users={doe.john_id: "write"}).status_code == 200
+    t = add(doe.jane, card["id"], "-35.00", "2026-10-09", payee="Michaels")
+    gift(doe.john, people=[doe.lisa], status="bought", occasionYear=2026, cost="35",
+         transactionId=t["id"])  # fmt: skip
+    with doe.server.db.read(unscoped="test: the entry") as s:
+        rows = s.scalars(select(Activity).where(Activity.kind == "gift.purchase-linked")).all()
+        got = [(a.actorId, a.subjectKind, a.subjectId, a.ownerId) for a in rows]
+    assert got == [(doe.john_id, "account", card["id"], doe.jane_id)]
+
+
+def test_a_linked_reader_of_a_plan_changes_none_of_its_gifts(doe):
+    """S7.8.5, S11.5: a plan's linked reader reads its gifts and changes none: a gift they
+    read is not found to change (stated directly: a linked server's user saves nothing here)."""
+    from types import SimpleNamespace
+
+    from test_gift_edges import _linked
+
+    from moolakata.errors import Problem
+    from moolakata.ui.gifts import _gift_editable
+
+    there = _linked(doe.server, "ann")
+    p = plan(doe.jane, [doe.lisa], readers=[there["ann"]])
+    g = gift(doe.jane, planId=p["id"], people=[doe.lisa], description="Kite")
+    with doe.server.db.read(user=there["ann"]) as s:
+        ctx = SimpleNamespace(s=s, caller=SimpleNamespace(id=there["ann"]))
+        with pytest.raises(Problem) as e:
+            _gift_editable(ctx, g["id"])
+    assert (e.value.status, e.value.code) == (404, "not-found")
