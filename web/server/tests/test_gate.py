@@ -870,3 +870,25 @@ def test_a_routes_file_its_work_took_away_leaves_nothing_to_remove_once_answered
         h = link_side.headers("/files", body, body_kind="file")
         r = c.post("/files", content=body, headers=h)
     assert (r.status_code, r.json()) == (200, {"ok": True})
+
+
+def test_a_route_made_to_take_a_type_takes_it_and_refuses_any_other_naming_it(link_side):
+    """Link protocol §1.4, connector protocol §1.4: a route takes the body types it is made
+    with (a file post, here), never JSON in their place, and its refusal names them."""
+    gate, find = link_routes.gate, link_routes.link_in("ping")
+
+    def took(call):
+        return {"ok": True}
+
+    route = gate.route(find, body=("multipart/form-data",))(took)
+    body = b"--b--\r\n"
+    with _made_now(link_side.srv, {"/form": route}) as c:
+        h = link_side.headers("/form", body, body_kind="multipart")
+        assert c.post("/form", content=body, headers=h).json() == {"ok": True}
+        h = link_side.headers("/form", body)
+        r = c.post("/form", content=body, headers=h)
+    assert (r.status_code, r.json()["code"], r.json()["message"]) == (
+        415,
+        "type-unsupported",
+        "This call's body is multipart/form-data.",
+    )

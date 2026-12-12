@@ -226,7 +226,9 @@ def test_a_gift_plan_crosses_to_this_links_readers_alone_each_as_their_view_read
         remote = _directory(s, ours, "Bart", "Lisa")
         bart, lisa = remote["Bart"], remote["Lisa"]
         plan = _gift_plans(s, jane)
-        plan("birthday", [(bob, 8)])  # a local reader: no one's on the link
+        # A local user named a reader too (no save makes one: readers are a link's users),
+        # here also a giver, so they read it: still no one's on the link.
+        plan("birthday", [(bob, 8)], givers=(jane, bob))
         plan("wedding", [(lisa, 9)], receiver=bart.personId)  # for one of that server's
         birthday = plan("birthday", [(lisa, 10)])
         unknown = plan("wedding", [(bart, 11)], givers=())
