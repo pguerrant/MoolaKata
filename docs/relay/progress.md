@@ -69,3 +69,69 @@ Queued:
 Proof: `pguerrant/MoolaKata:48901610335` (success): the 13 names proved, killed 13. Left out of the proof: the every-test `mismatch_1` (note 38), and the queued.
 
 Doubts: none.
+
+## Batch 2
+
+Files: `web/server/tests/test_link_client.py`, `test_copies.py`, `test_sealed.py`,
+`test_gate.py`, `test_link_manage.py`, `test_link_receive.py`, `test_link_serve.py`.
+Commits b71b84d9, and c6edc6e9 after the first proof.
+
+Counts (37): killed 24, killed (local) 0, standing 0, queued 13, bug 0, still left 0.
+
+Killed (proof below): `links.client.x_send_file__mutmut_110` (a delivered receipt's refusal
+that isn't JSON names the peer's address), `links.copy.xǁCopiesǁapplying__mutmut_1` (each copy
+its own apply lock), `links.gate.xǁGateǁ_protocol__mutmut_9`, `_14`–`_17` (a call naming no
+protocol is told the header, in its protocol's words), `xǁGateǁadmit__mutmut_86`, `_92`, `_93`
+(a body of another type is told every type the route takes), `xǁGateǁroute__mutmut_17` (a
+route made at the test's own time to take a file post takes it, and refuses JSON naming the
+type: the routers' own routes are made at import, before a run's change is in place, so
+the first proof showed it surviving; proved again with a new test), `_53` (a route's file its work
+took away is no fault), `links.manage.x__checked__mutmut_132` (an email of one character is
+kept), `x_apply_directory__mutmut_117`, `_119`, `x_end_users__mutmut_23`, `_25` (users gone or
+ended go at one moment: a clock moving on at every reading, note 24),
+`links.receive.x_place_arrived__mutmut_63` (a receipt no record names yet holds back none after
+it), `links.sealed.x_random_name__mutmut_1` (a sealed file's name is hex and its suffix alone),
+`links.serve.x_shared_items__mutmut_50` (the existing second-guard test's deleted item now
+shared first, so the item after it shows; it stubs `sharing.item`, the first guard, as before),
+`x__plans_read__mutmut_9`, `_26`, `_67` (a gift plan crosses to this link's readers alone (a
+local user named a reader who also gives the plan included: the first proof showed `_9`
+surviving with a local reader alone, whom the access view already left out), one
+passed over holds back none after it, and one with no giver here is owned by "?"), `_10` (a
+reader taken off is never sent: `access.perms`, the first guard, stubbed to let every reader
+read, as the existing `sharing.item` stand-in does).
+
+Queued:
+- `moolakata.links.serve.x__plans_read__mutmut_9`: shape: (beside its kill) a reader is a
+  linked server's user; no save names a local user one, so the `userId` filter only matters
+  for a row no save makes.
+- `moolakata.links.client.x_send_file__mutmut_102`, `_103`: equivalent: unread text: `_refused`
+  puts the address and path only in its log line.
+- `moolakata.links.copy.xǁCopiesǁ_made__mutmut_24`: equivalent: `truncate=None` is false as
+  False is.
+- `moolakata.links.gate.xǁGateǁ_protocol__mutmut_6`: equivalent: `Scheme.lower` lowers the
+  whole header name, so `"PROTOCOL"` names the same header.
+- `moolakata.links.gate.x_media__mutmut_7`: equivalent: both callers pass HTTP headers
+  (Starlette's, httpx's), read without case.
+- `moolakata.links.gate.x_media__mutmut_8`: equivalent: a body with no type reads as `xxxx` in
+  place of `""`; no caller tells the two apart (neither is a type any route takes).
+- `moolakata.links.manage.x__rest_of_exchange__mutmut_138`, `_139`, `_140`: equivalent: `took`
+  is read only as true or false, and any part taken leaves it true under each.
+- `moolakata.links.manage.x_resume_due__mutmut_19`: equivalent: `pausedUntil <= now` is already
+  false (NULL) for a link with no pause end.
+- `moolakata.links.manage.x_exchange_all__mutmut_31`: equivalent ("no tests"): `return` for
+  `break` as the loop's last statement, with nothing after the loop.
+- `moolakata.links.receive.x_owner_name__mutmut_1`: remove: the `"?"` default is never read:
+  `owner_name(it)`'s items have passed `_shape`, which refuses an item without an owner's name
+  by the same `one_line` test (link protocol §4.4, GH #890).
+- `moolakata.links.serve.x_shared_items__mutmut_52`: remove ("no tests"): every share kind
+  (`SHARE_ENTITIES`) is one `KINDS` names, and `sharing.item` refuses any other first, so
+  `g.kind not in KINDS` is never true.
+
+Proof: `pguerrant/MoolaKata:48905828237` (success): 24 names, killed 22, survived `route_17` and
+`_plans_read_9`; with the follow-up tests (c6edc6e9), both killed in `pguerrant/MoolaKata:48916272420`
+(success, proved with batches 5 and 6).
+
+Doubts:
+- `shared_items_52` is a guard behind `sharing.item`'s like the deleted-item one, but unlike it
+  no stand-in reaches it (a share's kind is its table's, and every table's kind is in `KINDS`),
+  so it is queued `remove:` rather than tested (note 22).
