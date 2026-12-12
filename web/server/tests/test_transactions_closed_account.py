@@ -312,3 +312,21 @@ def test_a_closed_wallets_read_leaves_out_what_came_after_it_closed(closed):
     got = sync.record(s, a.id, [tx("a", at), tx("b", at + dt.timedelta(days=1))])
     assert (got.made, got.afterClosing) == (1, 1)
     assert sync.record(s, a.id, [tx("a", at), tx("b", at + dt.timedelta(days=1))]) == (0, 1)
+
+
+def test_each_transaction_of_one_save_is_held_to_its_account_closing(jane):
+    """S1.2: a save making two transactions in a closed account checks each one's date: the
+    second, dated after it closed, is refused though the first's day is good."""
+    from edits import new_id
+
+    c = jane
+    a = new_account(c, name="Checking")["id"]
+    _closed(c, a)
+    later = new_id("Txn")
+    ops = [{"op": "create", "entity": "Txn", "id": i,
+            "fields": {"accountId": a, "date": day, "amount": "-1.00", "payee": "Shop"}}
+           for i, day in ((new_id("Txn"), "2026-10-14"), (later, "2026-10-16"))]  # fmt: skip
+    r = c.post("/ui/api/save", json={"ops": ops})
+    words = "A closed account's transaction can't be dated after it closed (Oct 15, 2026)."
+    assert _refused(r) == (("date", "date-after-closing", words),)
+    assert [e["id"] for e in r.json()["errors"]] == [later]

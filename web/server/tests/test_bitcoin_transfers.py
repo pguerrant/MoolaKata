@@ -539,3 +539,24 @@ def test_the_pairs_waiting_are_the_owners_own(server):
         sync.record(s, bcold, [deep("b" * 64, T1, 10_000_000, 0)])
         assert btcmatch.propose(s, me) == 1 and btcmatch.propose(s, bob) == 1
         assert [m.outId for m in btcmatch.pending(s, me)] == [_side(s, hot, "btc:" + "a" * 64).id]
+
+
+def test_a_send_of_a_pair_deleted_frees_its_receipt_to_pair_again_at_once(server):
+    """S1.7.1: a pair goes with its send too: the delete proposes the receipt left again, here
+    with an exchange's send of the same amount."""
+    who, me, hot, cold = _two_wallets(server)
+    exchange = new_account(who, name="Exchange", type="crypto-exchange")["id"]
+    with server.db.tx(unscoped="test: both wallets read, an exchange's send") as s:
+        sync.record(s, hot, [SENT])
+        sync.record(s, cold, [GOT])
+        assert btcmatch.propose(s, me) == 1
+        line = _exchange_line(s, exchange, deep("c" * 64, T1, -(10_000_000 + 1_000), 1_000)).id
+        sent, got = _side(s, hot, "btc:" + "a" * 64).id, _side(s, cold, "btc:" + "a" * 64).id
+    saved(remove(who, "Txn", who.get(f"/ui/api/transactions/{sent}").json()))
+    [pair] = who.get("/ui/api/transfers/bitcoin").json()["items"]
+    assert (pair["fromAccount"], pair["toAccount"]) == ("Exchange", "Cold storage")
+    with server.db.read(unscoped="test: the pair made") as s:
+        assert (s.get(TransferMatch, pair["id"]).outId, s.get(TransferMatch, pair["id"]).inId) == (
+            line,
+            got,
+        )
