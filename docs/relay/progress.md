@@ -97,3 +97,30 @@ Queued:
 Proof: `pguerrant/MoolaKata:48898677432`, one run for batches 2 to 7 (their names together): this batch's 11 killed and 12 survived (the standing and queued ones), as counted.
 
 Doubts: none.
+
+## Batch 5
+
+Files: `web/server/tests/test_gifts.py`.
+
+Counts: killed 51, standing 0, queued 6, bug 0, still left 0 (57).
+
+Killed: `_check_gift` 8, 16-18, 23, 31-33, 38, 46-48, 51, 52, 56, 64-66, 84, 93-95, 105, 133, 140,
+141, 147, 152-154, 161, 169-171, 193, 198, 199, 205, 241, 253, 279, 281, 292, 301-303, 307, 311,
+349, 351, 357.
+
+Lane 8's lost test (508c71df) is restated for #869's check as
+`test_a_gift_keeps_a_store_trimmed_blanks_as_none_and_a_thank_you_only_once_received`: its old
+name's "a year only with an occasion" no longer holds (an idea's year is refused, not dropped:
+R3.11, #755), so the name states what it pins now; it kills 349, 351 and 357.
+
+Queued:
+- `x__check_gift__mutmut_248`, `_249`, `_250`: remove: `maker.displayName if maker else 'its maker'`: a gift's owner is always a user (User rows are never removed).
+- `x__check_gift__mutmut_273`: equivalent: a received gift is written only by its recorder (`_gift_update` sends any other receiver to `_thank_you`), so `g.ownerId` is the caller.
+- `x__check_gift__mutmut_324`: equivalent: a gift within a plan that sends an occasion is refused (not-of-kind) before, so `body.occasion` is None there.
+- `x__check_gift__mutmut_333`: remove: `(body.occasionName or "")` for a custom occasion: its name is required (occasion-invalid) before (note 7).
+
+Tests: 307/311 need a purchase already categorised: linking an uncategorised one also writes it (Gifts), and the store's own write check refuses that for a read share, a second refusal behind this one.
+
+Proof: `pguerrant/MoolaKata:48898677432`, one run for batches 2 to 7 (their names together): this batch's 51 killed and 6 survived (the standing and queued ones), as counted.
+
+Doubts: none.
