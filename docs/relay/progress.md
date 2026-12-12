@@ -50,3 +50,60 @@ Doubts:
    Settings › Connector's view, in the admin's session, whose access view also leaves deleted
    rows out, so it could read as "standing: filter". Counted killed as `manage.paired` and
    `current` were (an unscoped test: manage's lookups are the server's, read unscoped).
+
+## Batch 2
+
+Files: `web/server/tests/test_connections.py`, `web/server/tests/test_import_routes.py`,
+`web/server/tests/test_connector.py` (commit 84c7c5d6).
+
+Counts (18): killed 7, standing 2, queued 6, bug 3, still left 0.
+
+Killed: `x__check_settings__mutmut_13`, `_19`, `_20`, `_21`; `x__apply__mutmut_5`, `_10`;
+`x__import_row__mutmut_4`.
+
+Standing:
+
+- `moolakata.ui.connector.x_view__mutmut_62`: standing: filter: `Connection.deleted == false()`;
+  `view` runs only in the admin's session, and Connection's access view leaves deleted rows out.
+- `moolakata.ui.imports.x__present__mutmut_11`: standing: filter: `Transaction.deleted == false()`;
+  every caller of `_present` reads in the user's session, whose access view leaves deleted rows
+  out.
+
+Queued:
+
+- `moolakata.keys.files.x_open_stream__mutmut_24`: equivalent: `head` is checked to be exactly
+  HEADER (79) bytes, so `head[75:80]` is `head[75:79]`.
+- `moolakata.keys.files.x_open_stream__mutmut_31`: equivalent: CHUNK (65,536) packs to the same
+  four bytes as `>i` and `>I`.
+- `moolakata.ui.connections.x__check_settings__mutmut_52`: equivalent: `continue` to `break` after
+  `out[key] = int(v)`; `days` is ofx-direct's last setting, so a break there ends the loop as
+  continue does. (Group b: its round test,
+  `test_an_ofx_connections_days_are_1_to_90_and_its_settings_refused_all_at_once`, still exists
+  unchanged. #885 (609753c0) rewrote `_check_settings`, so mutmut_52 names a different change now.)
+- `moolakata.ui.imports.x__parse__mutmut_13`: equivalent: placeholder (note 13b): it differs only
+  for a layout saved under institution "" or "XXXX". No layout is saved under "" (a layout is
+  learned only when there is an institution, `_institution_key`'s `if not key: return`, S1.3.3.8).
+- `moolakata.ui.imports.x__run_brokerage__mutmut_44`: equivalent: placeholder (note 13b), the same
+  as `_parse__mutmut_13` (the brokerage learn saves only `if key`).
+- `moolakata.ui.imports.x__keep__mutmut_2`: equivalent: `method` "" for None. It is read only with
+  lines (`kept_unread`'s `method or "text"`), and lines come only from `_read`, which sets it.
+
+Bug:
+
+- `moolakata.ui.connector.x_view__mutmut_46`, `_49`, `_50`: bug: a lone pairing (no connector
+  paired) whose code has expired still shows on Settings › Connector as state `pairing` with its
+  past `codeExpiresAt`, which the screen shows as a "code out" that "expires" at a time gone by.
+  From the code's expiry no pairing waits for it (the rule `manage.code_out` and the replacement
+  code already follow, S16.18; every expiry counts from its instant on). The changes differ from
+  the code only for that expired pairing, so the right answer kills them once fixed. Test:
+  `tests/test_connector.py::test_from_its_codes_expiry_a_lone_pairing_shows_no_connector`
+  (xfail strict: expects state `none` and no `codeExpiresAt`). A fix, probably: `manage.current`
+  leaves out a pairing whose code has expired, and `view` takes `code_out` alone.
+
+Proof: `pguerrant/MoolaKata:48925940299`: killed 7, survived 11 (the 2 standing, 6 queued, 3 bug).
+
+Doubts:
+
+1. The bug's right answer is my reading: an expired lone pairing reads as no connector paired
+   (state `none`). The owner may want a "code expired" state instead. Then the xfail's expected
+   state changes, and the three changes still go with it.
