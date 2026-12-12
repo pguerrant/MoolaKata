@@ -582,6 +582,23 @@ def test_a_code_is_out_only_while_its_pairing_waits_undeleted(server, admin, pai
         assert manage.code_out(s) is None
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="mutation bug: a lone pairing whose code has expired is still shown as a code out",
+)
+def test_from_its_codes_expiry_a_lone_pairing_shows_no_connector(server, admin):
+    """S18.4.1, S16.18: a code is valid 24 hours, and every expiry counts from its instant on.
+    From the instant the code of a pairing with no connector paired beside it expires, no
+    pairing waits for it, as for a replacement code: Settings › Connector shows no connector
+    paired and no code out, not a code that "expires" at a time gone by."""
+    pair_code(admin)
+    with server.db.tx(unscoped="test") as s:
+        (waiting,) = s.query(Connector).filter_by(state="pairing").all()
+        waiting.codeExpiresAt = clock.now()
+    view = admin.get("/ui/api/settings/connector").json()
+    assert (view["state"], view["codeExpiresAt"]) == ("none", None)
+
+
 def test_a_deleted_connector_is_neither_paired_nor_current_in_any_session(server, paired):
     """schema.md §4: a deleted record is gone. The lookups leave a deleted connector out
     themselves, since the server's own work reads them unscoped, where no access view does."""

@@ -463,6 +463,23 @@ def test_a_connections_name_and_settings_are_refused_at_their_field(server, pair
     assert r.status_code == 404
 
 
+def test_a_setting_the_driver_doesnt_read_is_refused_at_it_in_the_words_the_form_shows(
+    server, paired
+):
+    """R3.11 (#755): a setting the chosen driver doesn't read is refused at it, never kept
+    unread: another driver's as not of the kind chosen, one no driver reads as not a field of
+    the record, each in the words the form shows beside it."""
+    make_user(server, "jane")
+    c = sign_in(server, "jane")
+    settings = {"appKey": "k", "url": "https://ofx.cu.example/ofx", "colour": "red"}
+    r = make(c, "Conn", driver="schwab", label="Schwab", settings=settings)
+    assert r.status_code == 422, r.text
+    assert [(e["field"], e["code"], e["message"]) for e in r.json()["errors"]] == [
+        ("settings.url", "not-of-kind", "Not a field of the kind chosen."),
+        ("settings.colour", "invalid-extra-forbidden", "Not a field of this record."),
+    ]
+
+
 def test_an_ofx_connections_days_are_1_to_90_and_its_settings_refused_all_at_once(server, paired):
     """Protocol §6, S18.9.1: `days` is 1 to 90, both ends taken; each setting text up to 500
     characters, 500 taken; every setting refused is refused at its field in one answer (R3.7),

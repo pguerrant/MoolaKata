@@ -413,7 +413,8 @@ def test_a_statement_is_kept_dated_by_its_periods_end_and_read_as_it_was(server,
 
 def test_a_statement_of_no_file_name_is_imported_as_statement(server, jane):
     """S1.3.3: an upload's name is how its import is listed; a file sent with none is listed
-    as *statement*."""
+    as *statement*. S1.11.7: it is listed as covering its whole period, from the day the
+    period starts, before its first line's (09/03)."""
     a = new_account(jane, institution="UMB Bank")
     job = server.jobs.create("import", a["ownerId"])
     data = text_pdf(UMB.splitlines())
@@ -422,7 +423,9 @@ def test_a_statement_of_no_file_name_is_imported_as_statement(server, jane):
     r = jane.post(f"/ui/api/imports/{review['uploadId']}/statement", json=_body(review))
     assert r.status_code == 200, r.text
     listed = jane.get(f"/ui/api/accounts/{a['id']}/imports").json()["items"]
-    assert [(x["format"], x["fileName"]) for x in listed] == [("statement", "statement")]
+    assert [(x["format"], x["fileName"], x["coveredFrom"], x["coveredTo"]) for x in listed] == [
+        ("statement", "statement", "2026-09-01", "2026-09-30")
+    ]
 
 
 def test_a_statement_saved_by_one_who_now_only_reads_the_account_writes_nothing(server):
