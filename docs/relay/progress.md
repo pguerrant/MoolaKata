@@ -135,3 +135,40 @@ Doubts:
 - `shared_items_52` is a guard behind `sharing.item`'s like the deleted-item one, but unlike it
   no stand-in reaches it (a share's kind is its table's, and every table's kind is in `KINDS`),
   so it is queued `remove:` rather than tested (note 22).
+
+## Batch 3
+
+Files: `web/server/tests/test_link_serve.py`. Commit ca0a078e.
+
+Counts (26): killed 18, killed (local) 0, standing 0, queued 8, bug 0, still left 0.
+
+Killed (proof below): `links.serve.x__paths__mutmut_68`, `_75`, `_82`, `_101`, `_109`, `_120`,
+`_121`, `_129`, `_225` (a portfolio's holdings, returns and value over time, a budget's month,
+trends over 12 months, cash flow and recurring, and a gift plan's years each travel as this
+server answers them: compared with the owner's own answers), `x__without_documents__mutmut_1`
+to `_5` (a direct test: a gift's documents stay home, any other document passes as it is),
+`x_sealed_receipt__mutmut_40`, `_41` (the receipt is sealed aside in `links-out` as a `.mkr`,
+the passing sweep's), `_74` (hashed as it is read, never whole: `serve`'s `open` stubbed to
+tell its reads, the file system the boundary), `x_stream_file__mutmut_7` (a sealed file streams
+in pieces, then is gone).
+
+Queued:
+- `moolakata.links.serve.x__paths__mutmut_86`, `_93`, `_94`: equivalent: `portfolio_series`
+  never reads `metric` (its one allowed value is `value`).
+- `moolakata.links.serve.x__paths__mutmut_108`, `_128`: equivalent: `month` left out is its
+  default, None, the value passed.
+- `moolakata.links.serve.x_work_out__mutmut_27`, `_38`: remove ("no tests"): neither a kind's
+  list nor any document a shared item's viewer is sent refuses them (each reads through the
+  share or reader row that made the item theirs), so the two `except Problem` branches are
+  never reached; nothing found in reason reaches them without a stand-in for the routes.
+- `moolakata.links.serve.x_document_files__mutmut_15`: equivalent: a document with no file
+  finds no receipt (`s.get(Receipt, None)` is None) and is passed over by the next guard; the
+  existing test's 1098 with no file is that row.
+
+Proof: `pguerrant/MoolaKata:48910015981` (success): 18 names, killed 18.
+
+Doubts:
+- `_without_documents` gives every item of a list without Include receipts a `documents: []`,
+  a gift plan's years rows too, which have none: harmless, but the years document then
+  differs from this server's own answer by that key (the new documents test ticks Include
+  receipts on its plan for that reason).
