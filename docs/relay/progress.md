@@ -78,3 +78,22 @@ Tests: the stamps test pins who-columns, version and updatedAt (notes 13a, 24) w
 Proof: `pguerrant/MoolaKata:48898677432`, one run for batches 2 to 7 (their names together): this batch's 37 killed and 6 survived (the standing and queued ones), as counted.
 
 Doubts: none.
+
+## Batch 4
+
+Files: `web/server/tests/test_gifts.py`.
+
+Counts: killed 11, standing 0, queued 12, bug 0, still left 0 (23).
+
+Killed: `_married` 2; `_link_receives` 15, 16; `_occasion_ok` 16, 18, 19, 20, 27, 31, 32, 33.
+
+Queued:
+- `x__married__mutmut_9`, `_11`, `_12`: equivalent: every live relationship (or both receivers') read, then only a spouse relationship of exactly the pair counts: the same answer.
+- `x__link_receives__mutmut_4`: equivalent: the giver's session reads the linked server's users' rows alike, scoped or not (`test_a_plan_never_goes_to_a_server_one_of_its_receivers_is_a_user_of` and this batch's test pass with the scoped read).
+- `x__link_receives__mutmut_21`, `_22`: equivalent: unread text (the `unscoped=` reason).
+- `x__title_of__mutmut_3`, `_6`, `_10`: mark: `as_server(..., False)`, `expire=False`: the read changes nothing the user's session holds, so expiring it after shows nothing (as `people/owners.py` and `projections` mark theirs, `# pragma: no mutate`).
+- `x__title_of__mutmut_7`, `_8`, `_9`: equivalent: unread text (the `as_server` reason).
+
+Proof: `pguerrant/MoolaKata:48898677432`, one run for batches 2 to 7 (their names together): this batch's 11 killed and 12 survived (the standing and queued ones), as counted.
+
+Doubts: none.
