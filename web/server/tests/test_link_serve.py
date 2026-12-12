@@ -161,8 +161,9 @@ def test_a_link_is_sent_what_its_live_people_may_read_each_named_and_owned_as_sh
 
 
 def test_an_item_since_deleted_is_never_sent_even_if_handed_over(server, monkeypatch):
-    """S11.3: a deleted item never crosses, though its share is still live. Kept as a second
-    guard behind `sharing.item`'s own refusal: the stand-in hands the deleted row over."""
+    """S11.3: a deleted item never crosses, though its share is still live, and the items
+    shared after it still do. Kept as a second guard behind `sharing.item`'s own refusal: the
+    stand-in hands the deleted row over."""
     from moolakata import sharing
     from moolakata.store.entities.accounts import Account
 
@@ -175,13 +176,90 @@ def test_an_item_since_deleted_is_never_sent_even_if_handed_over(server, monkeyp
         gone = Account(id=ids.new_id("Acct"), ownerId=jane.id, name="Savings", type="savings")
         gone.mark_deleted(SYSTEM)
         s.add_all([kept, gone])
+        _share(s, "account", gone.id, bart, _at(8))
         _share(s, "account", kept.id, bart, _at(9))
-        _share(s, "account", gone.id, bart, _at(9))
         kept_id = kept.id
 
     monkeypatch.setattr(sharing, "item", lambda s, kind, item_id: s.get(Account, item_id))
     got, _ = _sent(server, ours)
     assert list(got) == [kept_id]
+
+
+def _gift_plans(s, jane: User):
+    """A gift plan for a person of `jane`'s, named by occasion, its givers and its readers each
+    named at a moment: its id."""
+    from moolakata import people
+    from moolakata.store.entities.education import (
+        GiftPlan,
+        GiftPlanGiver,
+        GiftPlanReader,
+        GiftPlanReceiver,
+    )
+
+    grandma = people.make(s, "Grandma", "female", jane.id)
+
+    def plan(occasion: str, readers: list[tuple[User, int]], givers=(jane,), receiver=None) -> str:
+        gp = GiftPlan(id=ids.new_id("GfPln"), occasion=occasion)
+        s.add(gp)
+        s.flush()
+        s.add(GiftPlanReceiver(planId=gp.id, personId=receiver or grandma.id, createdAt=_at(8)))
+        s.add_all([GiftPlanGiver(planId=gp.id, userId=g.id, createdAt=_at(8)) for g in givers])
+        s.add_all([GiftPlanReader(planId=gp.id, userId=u.id, createdAt=_at(h)) for u, h in readers])
+        s.flush()
+        return gp.id
+
+    return plan
+
+
+def test_a_gift_plan_crosses_to_this_links_readers_alone_each_as_their_view_reads_it(server):
+    """S7.8.5, S11.5.2: a gift plan crosses to the readers of this link it names, the oldest
+    named first: one a local user reads never crosses, one for a user of that server never
+    crosses and holds back none named after it, and one with no giver who is a user here is
+    owned by no one known ("?")."""
+    make_user(server, "jane")
+    make_user(server, "bob")
+    with server.db.tx(unscoped="test") as s:
+        jane, bob = (
+            s.scalars(select(User).where(User.username == n)).one() for n in ("jane", "bob")
+        )
+        ours = _link(s, "doe-parents")
+        remote = _directory(s, ours, "Bart", "Lisa")
+        bart, lisa = remote["Bart"], remote["Lisa"]
+        plan = _gift_plans(s, jane)
+        plan("birthday", [(bob, 8)])  # a local reader: no one's on the link
+        plan("wedding", [(lisa, 9)], receiver=bart.personId)  # for one of that server's
+        birthday = plan("birthday", [(lisa, 10)])
+        unknown = plan("wedding", [(bart, 11)], givers=())
+    got, _ = _sent(server, ours)
+    assert got == {
+        birthday: ("gift-plan", "Grandma's birthday", "Jane", _at(10).isoformat(), {"lisa"},
+                   False),
+        unknown: ("gift-plan", "Grandma's wedding anniversary", "?", _at(11).isoformat(), {"bart"},
+                  False),
+    }  # fmt: skip
+
+
+def test_a_gift_plans_reader_taken_off_is_never_sent_even_if_its_view_lets_them_read(
+    server, monkeypatch
+):
+    """S7.8.5: a reader taken off a gift plan no longer reads it, so it doesn't cross to them.
+    Kept as a second guard behind the access view's own: the stand-in lets every reader
+    read."""
+    from moolakata import access
+    from moolakata.store.entities.education import GiftPlanReader
+
+    make_user(server, "jane")
+    with server.db.tx(unscoped="test") as s:
+        jane = s.scalars(select(User).where(User.username == "jane")).one()
+        ours = _link(s, "doe-parents")
+        lisa = _directory(s, ours, "Lisa")["Lisa"]
+        gone = _gift_plans(s, jane)("birthday", [(lisa, 9)])
+        s.scalars(select(GiftPlanReader).where(GiftPlanReader.planId == gone)).one().mark_deleted(
+            SYSTEM
+        )
+    monkeypatch.setattr(access, "perms", lambda s, entity, row_id, user_id: object())
+    got, _ = _sent(server, ours)
+    assert got == {}
 
 
 # A day in June, so a plan for 2026 is this year's and one for 2025 another year's.
