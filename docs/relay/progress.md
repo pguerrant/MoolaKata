@@ -124,3 +124,27 @@ Tests: 307/311 need a purchase already categorised: linking an uncategorised one
 Proof: `pguerrant/MoolaKata:48898677432`, one run for batches 2 to 7 (their names together): this batch's 51 killed and 6 survived (the standing and queued ones), as counted.
 
 Doubts: none.
+
+## Batch 6
+
+Files: `web/server/tests/test_gifts.py`.
+
+Counts: killed 28, standing 1, queued 5, bug 0, still left 0 (34).
+
+Killed: `_plan_for_gift` 16, 27, 28, 29; `_check_receivers` 9, 17-19, 21, 25-27, 33, 34, 41, 49-51;
+`_linked` 23, 29; `_gift_editable` 19, 31, 32, 37-41.
+
+Standing:
+- `x__gift_editable__mutmut_13`: standing: filter: the caller's session reads no gift it doesn't hold (GiftAccess), so `s.get` already gives None where `perms` is None.
+
+Queued:
+- `x__check_receivers__mutmut_3`: equivalent: only the recorder writes a received gift (others go to `_thank_you`), so `g.ownerId` is the caller.
+- `x__gift_create__mutmut_23`, `_43`: equivalent: `_set_pairs`' `by` is read only to mark a row deleted, and a new gift has none to take off.
+- `x__gift_create__mutmut_80`: equivalent: `s.get(GiftPlan, None)` is None.
+- `x__receiver__mutmut_1`: equivalent: only a received gift's receivers read it (its recorder among them), so whoever reaches `_receiver` with a received gift is one.
+
+Also (counted killed above): `x__gift_editable__mutmut_19` is killed by a direct test (a plan's linked reader changes none of its gifts); remove: the `not (perms.writable or _receiver(...))` part, reached only by a linked server's user, who saves nothing here (note 3).
+
+Proof: `pguerrant/MoolaKata:48898677432`, one run for batches 2 to 7 (their names together): this batch's 28 killed and 6 survived (the standing and queued ones), as counted.
+
+Doubts: none.
