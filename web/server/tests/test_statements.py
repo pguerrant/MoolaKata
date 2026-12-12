@@ -745,6 +745,28 @@ def test_a_statement_with_an_amount_signed_both_ways_is_refused_naming_its_line(
     )
 
 
+def test_a_refused_lines_words_are_its_first_80_characters():
+    """R3.11: the line a refused amount is on is named by its first 80 characters, trimmed, so
+    a long line still fits the message."""
+    line = "09/05 RETURN OF GOODS " + "X" * 58 + " -2.00 CR"
+    with pytest.raises(ReadError) as refused:
+        parse(f"Deposits\n  {line}  ")
+    assert str(refused.value) == (
+        f"The line “{line[:80]}” can't be read: -2.00 CR has both a minus and CR."
+    )
+
+
+def test_a_balance_lines_balance_is_its_last_amount():
+    """S1.3.3.1: a balance line's balance is the amount at its end, after any other it names."""
+    st = parse(
+        "Beginning Balance after 12.00 interest $1,000.00\n"
+        "Ending Balance with 3.50 in fees 1,050.00\n"
+        "Deposits\n"
+        "09/03 PAYROLL 50.00"
+    )
+    assert (st.opening, st.closing) == (Decimal("1000.00"), Decimal("1050.00"))
+
+
 @pytest.mark.parametrize(
     ("text", "explicit"),
     [

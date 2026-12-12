@@ -526,6 +526,66 @@ def test_a_reinvested_distribution_written_with_its_shares_is_its_income_and_the
     ]
 
 
+def test_a_reinvested_distributions_income_keeps_its_rows_description_and_memo():
+    """S2.5: a reinvested distribution's income row carries the row's description and memo.
+    Written without shares (as Schwab writes it, the shares a row of their own), the row is its
+    income alone: under the row's own id, with its running balance. Written with its shares,
+    it is the income, under the row's id with `-in` (none when the row has none), then the
+    buy, which keeps the running balance: the last of the two."""
+    data = (
+        b"Date,Id,Action,Symbol,Description,Memo,Quantity,Price,Amount,Balance\n"
+        b"2026-12-15,R1,Qual Div Reinvest,SCHD,SCHWAB US DIVIDEND,Dec payout,,,87.42,500.00\n"
+        b"2026-12-16,,Long Term Cap Gain Reinvest,SWPPX,SCHWAB S&P 500,Year end,0.3,137.33,"
+        b"41.20,541.20\n"
+    )
+    m = {"date": "Date", "dateFormat": "%Y-%m-%d", "id": "Id", "action": "Action",
+         "symbol": "Symbol", "payee": "Description", "memo": "Memo", "quantity": "Quantity",
+         "price": "Price", "amount": "Amount", "balance": "Balance"}  # fmt: skip
+    day, next_day = dt.date(2026, 12, 15), dt.date(2026, 12, 16)
+    words = {"payee": "SCHWAB S&P 500", "memo": "Year end", "security": "SWPPX"}
+    assert csvfile.read(data, m).rows == [
+        Row(
+            day,
+            "dividend",
+            D("87.42"),
+            "R1",
+            payee="SCHWAB US DIVIDEND",
+            memo="Dec payout",
+            security="SCHD",
+            dividendType="qualified",
+            runningBalance=D("500.00"),
+        ),
+        Row(next_day, "dividend", D("41.20"), None, **words, dividendType="capital-gain"),
+        Row(
+            next_day,
+            "reinvest",
+            D("-41.20"),
+            None,
+            **words,
+            quantity=D("0.3"),
+            price=D("137.33"),
+            runningBalance=D("541.20"),
+        ),
+    ]
+
+
+def test_a_csv_rows_kind_without_action_words_is_its_amounts_sign_and_a_0_its_columns():
+    """S1.3.2, R3.11: a row whose action names no kind is a deposit above 0 and a withdrawal
+    below; a $0 row is a deposit only when written in the credit column alone, so one with no
+    column to say (a single amount column) is a withdrawal."""
+    assert [csvfile._kind(None, D(v)) for v in ("0.01", "-0.01", "0")] == [
+        "deposit",
+        "withdrawal",
+        "withdrawal",
+    ]
+    assert [csvfile._kind("", D(0), side) for side in (1, -1, 0)] == [
+        "deposit",
+        "withdrawal",
+        "withdrawal",
+    ]
+    assert csvfile._kind("Bought", D(0), 1) == "buy"
+
+
 def test_a_transfer_naming_an_instrument_and_a_quantity_moves_shares_by_its_sign():
     """S1.3.2: a transfer row that names an instrument and a quantity moves shares, in for a
     positive quantity and out for a negative one, with no cash whatever amount it writes; one
@@ -536,6 +596,8 @@ def test_a_transfer_naming_an_instrument_and_a_quantity_moves_shares_by_its_sign
         b'"$0.00"\n'
         b'"10/03/2026","MoneyLink Transfer","","Tfr JOINT HOUSEHOLD","","","","$1,500.00"\n'
         b'"10/04/2026","Internal Transfer","XYZ","Tfr IRA","","","","-$20.00"\n'
+        # Exactly one share is still a positive quantity: in.
+        b'"10/05/2026","Security Transfer","VTI","VANGUARD TOTAL STOCK MKT ETF","1","","",""\n'
     )
     m = csvfile.propose(data, trades=True)["mapping"]
     assert (m["action"], m["symbol"], m["quantity"]) == ("Action", "Symbol", "Quantity")
@@ -545,6 +607,7 @@ def test_a_transfer_naming_an_instrument_and_a_quantity_moves_shares_by_its_sign
         ("transfer-out", D(0), "SCHD", D(4)),
         ("transfer", D("1500.00"), None, None),
         ("transfer", D("-20.00"), None, None),
+        ("transfer-in", D(0), "VTI", D(1)),
     ]
     assert set(p.securities) == {"VTI", "SCHD"}
 
@@ -1313,11 +1376,23 @@ def test_an_ofx_brokers_income_and_other_actions_name_their_security():
     ]
 
 
-def _split(figures: bytes, key: bytes = b"922908769", ticker: bool = True) -> None:
+def test_an_ofx_texts_entities_are_unescaped_as_ofxtools_gives_them():
+    """OFX 2.3: a text's `&amp;`, `&lt;`, `&gt;` and `&nbsp;` (and XML's `&apos;` and `&quot;`)
+    are read as the characters they stand for, as ofxtools reads them, so the file's ids
+    written with them match the rows ofxtools gives."""
+    assert ofx._text("C&amp;1&nbsp;&lt;O&apos;Neil&gt;&quot;Q&quot;") == 'C&1 <O\'Neil>"Q"'
+    assert ofx._text("&NBSP;&APOS;&QUOT;") == "&NBSP;&APOS;&QUOT;"
+
+
+def _split(
+    figures: bytes, key: bytes = b"922908769", ticker: bool = True, name: bool = True
+) -> None:
     """A broker's file of one split of the security `key` whose ratio is `figures`, read."""
     data = (FIX / "brokerage.ofx").read_bytes()
     if not ticker:
         data = data.replace(b"<TICKER>VTI", b"")
+    if not name:
+        data = data.replace(b"<SECNAME>Vanguard Total Stock Market ETF", b"")
     start = data.index(b"<INVTRANLIST>")
     end = data.index(b"</INVTRANLIST>")
     rows = (
@@ -1337,6 +1412,8 @@ def _split(figures: bytes, key: bytes = b"922908769", ticker: bool = True) -> No
         (b"<NUMERATOR>2<DENOMINATOR>0", "2:0"),
         (b"<NUMERATOR>0<DENOMINATOR>1", "0:1"),
         (b"<NUMERATOR>0.00<DENOMINATOR>0", "0.00:0"),
+        # A decimal comma, as some institutions write it, is 0 all the same.
+        (b"<NUMERATOR>0,0<DENOMINATOR>1", "0,0:1"),
         (b"<NUMERATOR>3<DENOMINATOR>", "3:blank"),
         (b"<DENOMINATOR>2", "blank:2"),
     ],
@@ -1353,20 +1430,60 @@ def test_an_ofx_split_whose_ratio_has_a_0_or_a_blank_is_refused_naming_its_secur
 
 
 @pytest.mark.parametrize(
-    "key, ticker, named",
+    "key, ticker, name, named",
     [
-        (b"922908769", True, "VTI"),
-        (b"922908769", False, "Vanguard Total Stock Market ETF"),
-        (b"000000000", True, "000000000"),
+        (b"922908769", True, True, "VTI"),
+        (b"922908769", False, True, "Vanguard Total Stock Market ETF"),
+        (b"922908769", False, False, "922908769"),
+        (b"000000000", True, True, "000000000"),
     ],
-    ids=["ticker", "name", "id"],
+    ids=["ticker", "name", "neither", "id"],
 )
 def test_a_refused_splits_security_is_named_by_its_ticker_else_its_name_else_its_id(
-    key, ticker, named
+    key, ticker, name, named
 ):
     with pytest.raises(ReadError) as refused:
-        _split(b"<NUMERATOR>2<DENOMINATOR>0", key, ticker)
+        _split(b"<NUMERATOR>2<DENOMINATOR>0", key, ticker, name)
     assert str(refused.value).startswith(f"{named}'s split gives 2:0.")
+
+
+def _splits_read(splits: list[tuple[bytes, bytes]], seclist: bytes) -> None:
+    """A broker's file of the splits, each (its security's id, its ratio's figures), and the
+    securities list `seclist`, read."""
+    data = (FIX / "brokerage.ofx").read_bytes()
+    rows = b"".join(
+        b"<SPLIT><INVTRAN><FITID>P%d<DTTRADE>20260204</INVTRAN>%s<SUBACCTSEC>CASH<OLDUNITS>2"
+        b"<NEWUNITS>3%s</SPLIT>\n" % (n, _sec(key), figures)
+        for n, (key, figures) in enumerate(splits)
+    )
+    start, end = data.index(b"<INVTRANLIST>"), data.index(b"</INVTRANLIST>")
+    data = data[:start] + b"<INVTRANLIST><DTSTART>20260101<DTEND>20260930\n" + rows + data[end:]
+    start = data.index(b"<SECLIST>") + len(b"<SECLIST>")
+    ofx.read(data[:start] + seclist + data[data.index(b"</SECLIST>") :])
+
+
+def test_a_files_splits_are_each_checked_and_its_first_refused_one_named():
+    """S2.4, R3.11: every split of the file is checked, the good ones passed over, so a 0 in a
+    later one is refused, naming its own security by the ticker its securities list gives,
+    though an option on it, listed after, names it as its underlying."""
+    seclist = (
+        b"<STOCKINFO>"
+        + _secinfo(b"922908769", b"CUSIP", b"Vanguard Total Stock Market ETF", b"VTI")
+        + b"</STOCKINFO>\n<STOCKINFO>"
+        + _secinfo(b"111111111", b"CUSIP", b"Example Co", b"XYZ")
+        + b"</STOCKINFO>\n"
+        + _optinfo(
+            b"O1",
+            b"PUT EXAMPLE $10",
+            b"XYZ SEP 26 PUT",
+            b"<OPTTYPE>PUT<STRIKEPRICE>10.00<DTEXPIRE>20260918",
+            b"111111111",
+        )
+    )
+    good = b"<NUMERATOR>3<DENOMINATOR>2"
+    with pytest.raises(ReadError) as refused:
+        _splits_read([(b"922908769", good), (b"111111111", b"<NUMERATOR>0<DENOMINATOR>1")], seclist)
+    assert str(refused.value) == ("XYZ's split gives 0:1. Record it on Positions, or fix the file.")
 
 
 def test_an_ofx_splits_ratio_that_isnt_a_number_is_refused_as_ofxtools_refuses_it():

@@ -558,6 +558,30 @@ def test_an_expired_replacement_code_leaves_the_paired_connector_shown(server, a
         assert manage.code_out(s, at) is None
 
 
+def test_a_code_is_out_only_while_its_pairing_waits_undeleted(server, admin, paired):
+    """S18.4.1, S18.4.4: a code can be used only while its pairing waits for it. Unpair ends the
+    pairing and leaves its expiry as it was, and a deleted pairing is gone (schema.md §4): no
+    code is out for either, though the expiry is still ahead. The lookup reads unscoped, where
+    no access view leaves a deleted row out."""
+    pair_code(admin)
+    with server.db.tx(unscoped="test") as s:
+        waiting = manage.code_out(s)
+        assert waiting is not None and waiting.state == "pairing"
+        waiting.mark_deleted(SYSTEM)
+        deleted = waiting.id
+    with server.db.read(unscoped="test") as s:
+        assert s.get(Connector, deleted).codeExpiresAt > clock.now()
+        assert manage.code_out(s) is None
+    pair_code(admin)
+    assert admin.post("/ui/api/settings/connector/unpair").status_code == 200
+    with server.db.read(unscoped="test") as s:
+        (ended,) = s.query(Connector).filter(
+            Connector.id != deleted, Connector.codeHash.is_not(None)
+        )
+        assert (ended.state, ended.codeExpiresAt > clock.now()) == ("ended", True)
+        assert manage.code_out(s) is None
+
+
 def test_a_deleted_connector_is_neither_paired_nor_current_in_any_session(server, paired):
     """schema.md §4: a deleted record is gone. The lookups leave a deleted connector out
     themselves, since the server's own work reads them unscoped, where no access view does."""
@@ -1065,8 +1089,10 @@ def test_a_file_post_without_a_content_type_is_refused_as_not_multipart():
 
     body, _ = _multipart(OFX, {"connectionId": "Conn_x"})
     for ctype in (None, "", "application/octet-stream"):
-        with pytest.raises(ValueError, match="A file post is multipart"):
+        with pytest.raises(ValueError) as refused:
             files.parts(_request(ctype), body)
+        # The words the connector shows with its `file-refused` (protocol §7).
+        assert str(refused.value) == "A file post is multipart, with a file part and a meta part."
 
 
 def test_a_file_posts_parts_are_read_through_their_transfer_encoding():
@@ -1446,11 +1472,12 @@ def test_an_ended_pairing_ends_its_own_connections_when_and_by_whom_it_ended(
         assert s.get(Connection, kept).removedAt == replaced_at, "the first connector's"
         assert s.get(Connection, gone).removedAt == removed_at
     ends = sorted(
-        (a.kind, a.actorId, a.forAdmins)
+        (a.kind, a.actorId, a.via, a.forAdmins)
         for a in activity_rows(server)
         if a.kind in ("connector.replaced", "connector.unpaired")
     )
-    assert ends == [("connector.replaced", by, True), ("connector.unpaired", by, True)]
+    # An admin's own Unpair is theirs alone, not done through the connector (S10.8).
+    assert ends == [("connector.replaced", by, None, True), ("connector.unpaired", by, None, True)]
 
 
 def test_pairing_and_unpairing_need_the_password_again(server, admin, monkeypatch):
