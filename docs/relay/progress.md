@@ -172,3 +172,61 @@ Doubts:
   a gift plan's years rows too, which have none: harmless, but the years document then
   differs from this server's own answer by that key (the new documents test ticks Include
   receipts on its plan for that reason).
+
+## Batch 4
+
+Files: `web/server/tests/test_link_serve.py`, `test_prices.py`, `test_filed_years.py`,
+`test_tax_dependents_rules.py`. Commit 8d7ed2d9.
+
+Counts (42): killed 21, killed (local) 2, standing 0, queued 19, bug 0, still left 0.
+
+Killed (proof below): `links.serve.x__records__mutmut_16`, `_18`, `_23`, `_25`, `_26`, `_83`, `_88`,
+`_89`, `_97` (a day larger than a part is cut into pieces each as full as a part allows: up to
+a part exactly, or short of it where one more record would pass it by a byte), `_86`, `_87` (a
+record too large for the piece starts the next), `_73`, `_76`, `_77` (a day filling a part
+exactly with the older days goes in their piece), `_65` (a day larger than a part with days on
+both sides ends the older days' piece), `_36`, `_37` (pieces are made to a quarter of a part,
+then to their last day's end; a day ending exactly at a quarter ends its piece),
+`prices.refresh.x_priced_seen__mutmut_38`, `_40` (read unscoped, a viewer's spot metals are
+those of their own live items), `taxes.dependents.x_carry_over__mutmut_41` (the copy's one
+moment), `x_left_out__mutmut_38` (named oldest first, not by name).
+
+Killed (local), proof pending: memory (every-test functions; the scratch trial showed each
+killed): `taxes.closed.x_closing_books__mutmut_15` (a state return's amendment, or a deleted
+federal one, opens no year: two cases added to the closing-books test),
+`x__moves_gains__mutmut_20` (a direct test: a trade taken out of the store moves gains).
+
+Queued:
+- `moolakata.taxes.closed.x__moves_gains__mutmut_20`: remove: (beside its kill) no save takes a
+  gains input out of the store (each is marked deleted, which moves gains by `deletedAt`), so
+  `obj in s.deleted` is never true through a save.
+- `moolakata.links.serve.x__records__mutmut_14`: equivalent: a list of exactly a quarter of a
+  part cut anyway comes back as one piece equal to the document (its records alone are
+  under a quarter, so the first piece takes them all, with no `append`).
+- `moolakata.links.serve.x__records__mutmut_24`: equivalent: `APPEND` is as long as `append`,
+  so the room a piece's records may take is the same.
+- `moolakata.links.serve.x__records__mutmut_82`: equivalent: the cut of a day larger than a
+  part reaches the day's first record only if the whole day fits, which sent it the other way;
+  at `start == day` the next record would already pass the room.
+- `moolakata.links.signing.x_verify_request__mutmut_44`, `_45`: mark: `NONCE_LEAST` and
+  `NONCE_MOST` are tuning bounds no requirement names (their own pragma says so); `<` for
+  `<=` differs only on them (note 14).
+- `moolakata.prices.quotes.x_shut_days__mutmut_10`, `_12`: equivalent: SQLAlchemy joins
+  `Instrument` on Quote's one foreign key to it, the condition written out.
+- `moolakata.prices.refresh.x_held__mutmut_10`, `_17`, `_18`: equivalent: the filters only
+  narrow the accounts loaded; an account with no live trade of an instrument and no holding
+  has no open lot, so the set is the same.
+- `moolakata.prices.refresh.x_store__mutmut_12`: equivalent: `have` is looked up only by the
+  closes' own days, so loading the instrument's other days changes nothing.
+- `moolakata.prices.refresh.x_refresh__mutmut_97`: equivalent: `proxy` is read only as true or
+  false; `""` and None are both false.
+- `moolakata.taxes.books.x_names__mutmut_14`, `_15`, `_16`,
+  `x_in_couple_order__mutmut_28`, `_29`: equivalent: unread text (an `unscoped` reason, note 4).
+- `moolakata.taxes.closed.x_check__mutmut_10`: equivalent: `expire=None` is false as False is.
+- `moolakata.taxes.dependents.x_carry_over__mutmut_51`: equivalent: `by` names who removed an
+  account row, and a new book's copy has none to remove.
+
+Proof: `pguerrant/MoolaKata:48913221334` (success): 21 names, killed 21. Left out: the
+every-test `closing_books_15` and `_moves_gains_20` (note 38).
+
+Doubts: none.
