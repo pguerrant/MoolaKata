@@ -1221,3 +1221,116 @@ def test_a_large_change_fills_each_part_up_to_a_part_oldest_first_its_first_carr
          "docsRemoved": [], "filesRemoved": [], "docs": [mar], "files": [apr],
          "progress": {"through": "2024-04-01", "bytes": 2 * p, "total": 2 * p}},
     ]  # fmt: skip
+
+
+def _record_of(day: str, n: int, size: int) -> dict:
+    """A record of the day whose text is exactly `size` characters."""
+    row = {"id": f"Txn_{day}_{n:06d}", "date": day, "memo": ""}
+    row["memo"] = "m" * (size - len(exactjson.dumps(row)))
+    return row
+
+
+def _list_of(rows: list[dict], viewer: str = "") -> dict:
+    return {"itemId": "Acct_1", "path": "/transactions?account=Acct_1", "viewer": viewer,
+            "body": {"items": rows, "total": len(rows), "offset": 0}}  # fmt: skip
+
+
+def _filled(rows: list[dict], each: int, left: int) -> tuple[dict, int]:
+    """The list document of `rows`, its viewer's name padded so the records a piece after the
+    first may take (its document then exactly a part) are a whole number of records of
+    `each` characters and `left` more: the document, and that number of records."""
+    from moolakata.links import serve
+
+    def room(viewer: str) -> int:
+        empty = {**_list_of([], viewer), "append": True}
+        empty["body"]["total"] = len(rows)
+        # A piece's records are joined by ", ", their list's brackets in place of `[]`'s.
+        return serve.PART_BYTES - len(exactjson.dumps(empty)) + 2
+
+    pad = (room("") - left) % (each + 2)
+    assert (room("v" * pad) - left) % (each + 2) == 0
+    return _list_of(rows, "v" * pad), (room("v" * pad) - left) // (each + 2)
+
+
+@pytest.mark.parametrize("left", [0, 20_001], ids=["exactly", "a-byte-short"])
+def test_a_day_larger_than_a_part_is_cut_into_pieces_each_as_full_as_a_part_allows(left):
+    """S11.4: a day larger than a part is cut between records into pieces as full as a part
+    allows: each holds every record that fits with its document in a part, here up to a part
+    exactly, or short of it where one more record would pass it by a byte."""
+    from moolakata.links import serve
+
+    rows = [_record_of("2026-03-02", n, 20_000) for n in range(700)]
+    doc, fit = _filled(rows, 20_000, left)
+    pieces = serve._records(doc)
+    whole = _reassembled(pieces) == rows
+    assert whole, "together, the pieces are the list"
+    assert [len(p["body"]["items"]) for p in pieces] == [*[fit] * (700 // fit), 700 % fit]
+    sizes = [serve._size(p) for p in pieces]
+    assert max(sizes) <= serve.PART_BYTES
+    assert sizes[1] == serve.PART_BYTES - left, "a piece after the first, with `append`"
+
+
+def test_a_record_too_large_for_the_piece_its_day_is_cut_into_starts_the_next():
+    """S11.4: cutting a day larger than a part, a piece takes the day's records in the list's
+    order while each fits; the first that doesn't (here one of 2.5 MB among records of 20 KB)
+    starts the next piece, however small the records beyond it."""
+    from moolakata.links import serve
+
+    day = "2026-03-02"
+    rows = [_record_of(day, n, 20_000) for n in range(10)]
+    rows += [_record_of(day, 10, 2_500_000)]
+    rows += [_record_of(day, n, 20_000) for n in range(11, 121)]
+    pieces = serve._records(_list_of(rows))
+    assert [p["body"]["items"] for p in pieces] == [rows[11:], rows[:11]]
+    assert max(serve._size(p) for p in pieces) <= serve.PART_BYTES
+
+
+def test_a_day_that_fills_a_part_exactly_with_the_days_before_it_goes_in_their_piece():
+    """S11.4: a day's records that, with the older records a piece holds, fill a part exactly
+    go whole in that piece; the newer day after them starts the next."""
+    from moolakata.links import serve
+
+    y, o = _record_of("2026-03-03", 0, 1_000), _record_of("2026-03-01", 0, 1_000)
+    empty = {**_list_of([]), "append": True}
+    empty["body"]["total"] = 3
+    room = serve.PART_BYTES - serve._size(empty) + 2
+    # The middle day's one record, sized so it and the older day's fill a part exactly.
+    big = _record_of("2026-03-02", 0, room - serve._size(o) - 4)
+    rows = [y, big, o]
+    assert serve._size([big, o]) == room
+    pieces = serve._records(_list_of(rows))
+    assert [p["body"]["items"] for p in pieces] == [[big, o], [y]]
+    assert serve._size({**pieces[0], "append": True}) == serve.PART_BYTES
+
+
+def test_a_day_larger_than_a_part_with_days_on_both_sides_ends_the_older_days_piece():
+    """S11.4: reaching a day larger than a part, the piece of the older days ends before it,
+    whatever days come after it; the day is then cut, and the newer days follow."""
+    from moolakata.links import serve
+
+    newer = [_record_of("2026-03-03", n, 1_000) for n in range(3)]
+    day = [_record_of("2026-03-02", n, 20_000) for n in range(300)]
+    older = [_record_of("2026-03-01", n, 1_000) for n in range(3)]
+    rows = newer + day + older
+    pieces = serve._records(_list_of(rows))
+    assert pieces[0]["body"]["items"] == older
+    whole = _reassembled(pieces) == rows
+    assert whole, "together, the pieces are the list"
+    assert max(serve._size(p) for p in pieces) <= serve.PART_BYTES
+
+
+def test_a_piece_is_made_to_a_quarter_of_a_part_then_to_its_last_days_end():
+    """S11.4: a list's pieces are each made to a quarter of a part from the oldest record,
+    then to the end of the day they reached: a day ending exactly at a quarter of a part ends
+    its piece, and short days go together up to one."""
+    from moolakata.links import serve
+
+    quarter = serve.PART_BYTES // 4
+    each = quarter // 64  # 64 records of the oldest day: a quarter of a part exactly
+    oldest = [_record_of("2026-03-01", n, each) for n in range(64)][::-1]
+    days = [f"2026-03-{d:02d}" for d in range(2, 12)]  # ten days of 300 KB after it
+    later = [_record_of(d, n, 30_000) for d in days for n in range(10)][::-1]
+    rows = later + oldest
+    pieces = serve._records(_list_of(rows))
+    by_piece = [sorted({r["date"] for r in p["body"]["items"]}) for p in pieces]
+    assert by_piece == [["2026-03-01"], days[:4], days[4:8], days[8:]]
