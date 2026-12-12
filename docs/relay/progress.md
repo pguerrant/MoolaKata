@@ -230,3 +230,97 @@ Proof: `pguerrant/MoolaKata:48913221334` (success): 21 names, killed 21. Left ou
 every-test `closing_books_15` and `_moves_gains_20` (note 38).
 
 Doubts: none.
+
+## Batch 5
+
+Files: `web/server/tests/test_taxes_panels_reviews.py`, `test_taxes_panels_figures.py`,
+`test_transactions_closed_account.py`, `test_wallets.py`, `test_linked_households.py`,
+`test_taxbooks.py`, `test_transactions_refusals.py`. Commit 92358254.
+
+Counts (38): killed 9, killed (local) 0, standing 13, queued 14, bug 1, still left 1.
+
+Killed (proof below): `taxes.panels.x__cover_reviews__mutmut_5` (of two covers as near a loss,
+the earlier, then the one made first), `x_residences__mutmut_43` (the existing test's home
+never lived in now sorts first by name: `Barn`, so the one lived in after it must still be
+listed), `ui.accounts.x__account_update__mutmut_60` (an edit leaving the closing day as it was
+isn't checked against it: a later transaction written straight in), `_70` (a save of an
+account as it was moves nothing, a checking account's or a wallet's),
+`x__closed_after_its_transactions__mutmut_27` (each account closed in one save is checked),
+`ui.linked.x__chosen__mutmut_9`, `_10`, `x__colours__mutmut_9` (read unscoped, a user's
+colours are their own live choices), `ui.transactions.x__check_reimbursable__mutmut_44` (owedBy without paid-back spending is refused beside its
+other refusal).
+
+Standing (filter: a filter the access view also applies; each read only in the user's own
+session, `db.read(user=…)` or the save's `db.tx(user=…)`, whose views read live records only):
+- `moolakata.ui.accounts.x_imports_of__mutmut_10` (`Import.deleted`; `row`, from the account
+  list and the account's view) — every-test function.
+- `moolakata.ui.accounts.x__reconciliation_row__mutmut_16` (`Transaction.deleted`; the
+  reconcile view and the save's reconciliation ops).
+- `moolakata.ui.accounts.x__finish__mutmut_32` (`Transaction.deleted`; the save).
+- `moolakata.ui.accounts.x__closed_after_its_transactions__mutmut_6` (`Transaction.deleted`; the
+  save's check).
+- `moolakata.ui.links.x__out__mutmut_10` (`User.deleted`; Settings › Linked Servers, an admin's
+  session, whose User view reads no deleted user, `_user`'s `NOT effectiveDeleted`).
+- `moolakata.ui.rules.x__uncategorised__mutmut_19` (`Transaction.deleted`; the rules' list and
+  Apply rules).
+- `moolakata.ui.taxes.x__filing_update__mutmut_64` (`Filing.deleted`; the save).
+- `moolakata.ui.transactions.x_shape__mutmut_55`, `_75`, `_111` (`Split`, `LotPick`, `Lot`
+  deleted; `shape` answers only routes read in the reader's session) — every-test function.
+- `moolakata.ui.transactions.x__picks_dropped__mutmut_11`, `_12` (`Lot`, `LotPick` deleted; the
+  save).
+- `moolakata.ui.transactions.x__live_lots__mutmut_10` (`Lot.deleted`; the save's `_change`,
+  `_write_lots`, `_basis_moved_in`).
+
+Queued:
+- `moolakata.ui.accounts.x__account_update__mutmut_60`: shape: (beside its kill) a closed
+  account with a live transaction after it closed can't be saved (`closed-before-transaction`,
+  `date-after-closing`) nor imported (left out), so through a save the edit's check passes
+  either way.
+- `moolakata.taxes.panels.x__option_reviews__mutmut_119`: equivalent: with no sale,
+  `Transaction.id != None` is SQL's `IS NOT NULL`, true of every row.
+- `moolakata.taxes.panels.x_roth_allowed__mutmut_1`: equivalent: at a MAGI on the phase-out's
+  start the cut is the whole limit, raised to the next $10 and held to the limit: the limit.
+- `moolakata.taxes.panels.x_issues__mutmut_278`: equivalent: a transfer in with no other half
+  finds none (`s.get(Transaction, None)` is None) and is passed over.
+- `moolakata.ui.accounts.x__check__mutmut_180`: equivalent: `has` is empty for a wallet there,
+  so `=` is `|=` (every-test function).
+- `moolakata.ui.accounts.x__account_update__mutmut_81`, `_86`: equivalent: the write's own
+  stamp (`mapping._touch`) counts `updatedAt` set to None as a change, so the version moves and
+  the stamp is set to the moment as with `now`, a stopped clock's included (the new
+  stopped-clock test passes under both).
+- `moolakata.ui.prices.x_apply_egress__mutmut_23`: equivalent: `XXXX` names no host, as `""`
+  doesn't.
+- `moolakata.ui.rules.x__out__mutmut_3`: equivalent: a rule with no account finds none
+  (`s.get(Account, None)` is None).
+- `moolakata.ui.taxes.x__filing_update__mutmut_65`: equivalent: `min` passes over NULLs.
+- `moolakata.ui.taxes.x__dep_create__mutmut_30`: equivalent: `by` names who removed an account
+  row, and a new dependent has none to remove.
+- `moolakata.ui.transactions.x_shape__mutmut_54`, `_74`: equivalent: the rows read are kept by
+  their own transaction's id and looked up only for the rows shaped (every-test function).
+- `moolakata.ui.transactions.x__picks_dropped__mutmut_14`, `_16`: equivalent: SQLAlchemy joins
+  `Lot` on LotPick's one foreign key to it, the condition written out.
+
+Still left:
+- `moolakata.ui.taxes.x__from_last_year__mutmut_42` (`continue` → `break`): the existing
+  `test_taxbooks.py::test_a_joint_book_copies_each_filers_last_year_once_their_live_rows_only`
+  (the test map's, and the round's catcher) kills it in the scratch trial every time, a shared
+  account being first in the second book copied, but it survived the closing run and this
+  batch's proof (`48916272420`) with that test in the job's files; the cause wasn't found.
+
+Bug:
+- `moolakata.ui.taxes.x__make_book__mutmut_105`: bug: a new book made from last year is
+  stamped twice in its one save: `_from_last_year`, in the same save, sets `copyPending`, and
+  that write's stamp (`mapping._touch`) reads the clock afresh, so `updatedAt` is a later
+  instant than `createdAt` (#841 item 1: one save, one instant). Test:
+  `test_taxbooks.py::test_a_new_book_is_made_and_stamped_in_one_moment` (xfail strict). The
+  change survives because the second stamp overwrites the first.
+
+Proof: `pguerrant/MoolaKata:48916272420` (success, with batch 6 and batch 2's two): 10 names of
+this batch, killed 9, survived `from_last_year_42` (still left).
+
+Doubts:
+- The bug's cause looks to be `store/mapping.py`'s `_touch` reading `_now()` itself rather
+  than the save's moment: if so it touches every record a save writes twice, not only tax
+  books (store area, not this lane's).
+- `from_last_year_42` above: a local pass/fail that CI doesn't reproduce; worth a look with the
+  job's own log (`mutation-taxes`, `ui/taxes.py`) before the area PR.
