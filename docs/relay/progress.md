@@ -148,3 +148,25 @@ Also (counted killed above): `x__gift_editable__mutmut_19` is killed by a direct
 Proof: `pguerrant/MoolaKata:48898677432`, one run for batches 2 to 7 (their names together): this batch's 28 killed and 6 survived (the standing and queued ones), as counted.
 
 Doubts: none.
+
+## Batch 7
+
+Files: `web/server/tests/test_gifts.py`.
+
+Counts: killed 38, standing 0, queued 9, bug 0, still left 0 (47).
+
+Killed: `_thank_you` 15, 22-24, 40, 41, 45-54; `_gift_update` 67, 98, 99, 101, 116, 123-125, 128,
+195-197, 201, 202, 209-216.
+
+Queued:
+- `x__thank_you__mutmut_2`: equivalent: `asked` is read only at `was`'s keys, so dumping every field of the body gives the same.
+- `x__thank_you__mutmut_30`, `_31`: equivalent: unread text (the `as_server` reason).
+- `x__gift_update__mutmut_139`, `_140`, `_141`: remove: `if k != "planId"`: GIFT_WORDS has no `planId`, so the filter drops nothing.
+- `x__gift_update__mutmut_144`, `_151`: equivalent: `s.get(GiftPlan, None)` is None.
+- `x__gift_delete__mutmut_4`: equivalent: `s.get(GiftPlan, None)` is None.
+
+Tests: the stored entries are read whole (kind, actor, subject, owner, detail; note 43); `_gift_update` 67 (a receiver taken off by nobody) is killed by batch 1's received-gift test.
+
+Proof: `pguerrant/MoolaKata:48898677432`, one run for batches 2 to 7 (their names together): this batch's 38 killed and 9 survived (the standing and queued ones), as counted.
+
+Doubts: none.
