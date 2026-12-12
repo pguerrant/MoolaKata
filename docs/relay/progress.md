@@ -57,3 +57,24 @@ Tests: records made a second apart where the order they are read in matters (Gif
 Proof: `pguerrant/MoolaKata:48898677432`, one run for batches 2 to 7 (their names together): this batch's 24 killed and 8 survived (the standing and queued ones), as counted.
 
 Doubts: batches 2 to 7 were proved in one run, their names together, in place of six runs one after another; each name's outcome is its own.
+
+## Batch 3
+
+Files: `web/server/tests/test_gifts.py`.
+
+Counts: killed 37, standing 0, queued 6, bug 0, still left 0 (43).
+
+Killed: `delete_person` 15, 21-30, 32, 34, 35, 36, 48, 89, 90, 94, 95, 101, 103; `_said` 4, 6;
+`_paid` 11, 12, 37; `_gift_out` 25, 28, 34, 36, 38, 94, 99, 101; `_record` 21, 26.
+
+Queued:
+- `x_delete_person__mutmut_77`, `_78`: equivalent: unread text (the `unscoped=` reason).
+- `x__gift_out__mutmut_17`: equivalent: `plans.get(None)` is None.
+- `x__gift_out__mutmut_89`, `_90`: remove: `maker.displayName if maker else ""`: a gift's owner is always a user every reader reads (a linked reader's copy names *Jane* too); User rows are never removed.
+- `x__gift_for__mutmut_3`: remove: `if gift_id else []`: `_gift_for` is called with a saved gift's id only.
+
+Tests: the stamps test pins who-columns, version and updatedAt (notes 13a, 24) with a clock that moves on at each reading; `_said` is tested directly (note 2); `_record` 21/26 by the stored entry's owner (note 43).
+
+Proof: `pguerrant/MoolaKata:48898677432`, one run for batches 2 to 7 (their names together): this batch's 37 killed and 6 survived (the standing and queued ones), as counted.
+
+Doubts: none.
