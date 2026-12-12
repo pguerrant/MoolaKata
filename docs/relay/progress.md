@@ -324,3 +324,70 @@ Doubts:
   books (store area, not this lane's).
 - `from_last_year_42` above: a local pass/fail that CI doesn't reproduce; worth a look with the
   job's own log (`mutation-taxes`, `ui/taxes.py`) before the area PR.
+
+## Batch 6
+
+Files: `web/server/tests/test_bitcoin_transfers.py`, `test_transactions_closed_account.py`,
+`test_transactions_guards.py`, `test_transactions_splits.py`,
+`test_transactions_transfer_lots.py`. Commit e8392f8a.
+
+Counts (34): killed 15, killed (local) 2, standing 4, queued 13, bug 0, still left 0.
+
+Killed (proof below): `ui.transactions.x_delete_txn__mutmut_121`, `_122` (a pair's send
+deleted frees its receipt to pair again at once), `x__stays_given__mutmut_3` (money in given
+in a budget may come down to exactly 1.00), `_32` (each given transaction of one save stays
+money in), `x__txn_update__mutmut_116` (a move out's count is checked only when its kind,
+count or day changes: its memo edited after what it moved was deleted saves), `_117`, `_118`
+(contracts moved in turned to moved out are held to what the account holds),
+`x__split_create__mutmut_10`, `_12`–`_15`, `_18`, `_21`, `_29` (a save's parts keep the order
+they were sent in, the opposite of their ids').
+
+Killed (local), proof pending: memory (every-test functions; the scratch trial showed each
+killed): `ui.transactions.x__parts_add_up__mutmut_27` (spending paid back whole may be split
+into parts not marked themselves; one marked beside it is refused),
+`x__within_open__mutmut_21` (each transaction of one save is held to its account's closing).
+
+Standing (filter: read only in the save's own session, `db.tx(user=…)`, whose views read live
+records only):
+- `moolakata.ui.transactions.x_delete_txn__mutmut_83` (`Transaction.deleted`, an assignment's
+  legs).
+- `moolakata.ui.transactions.x__parts_add_up__mutmut_11` (`Split.deleted`) — every-test function.
+- `moolakata.ui.transactions.x__lots_of__mutmut_10` (`Lot.deleted`; `_txn_current`, the save's).
+- `moolakata.ui.transactions.x__picks_fit__mutmut_11` (`LotPick.deleted`).
+
+Queued:
+- `moolakata.ui.transactions.x_delete_txn__mutmut_35`: equivalent: an action already deleted is
+  the one `_action_delete` marked before deleting its transactions, by the same person in the
+  same save; marking it again only reads the clock again, as each mark of the save already
+  does (see batch 5's bug).
+- `moolakata.ui.transactions.x_delete_txn__mutmut_117`: equivalent: every pair that matches is
+  proposed when its side is made or comes to match (`_match`, the wallet's read), so proposing
+  again after deleting another kind of trade finds none.
+- `moolakata.ui.transactions.x__deductible_fits__mutmut_26`: equivalent: `not_of_kind` refuses
+  any value sent but None, `""` and `[]`, so `False` is refused as `True` is (every-test).
+- `moolakata.ui.transactions.x__txn_create__mutmut_44`: remove: an adjustment's memo is
+  required (refused blank), so `t.memo or ""` never reads its `""` (every-test function).
+- `moolakata.ui.transactions.x__stays_given__mutmut_6`: equivalent: `expire=None` is false as
+  False is.
+- `moolakata.ui.transactions.x__stays_given__mutmut_9`, `_13`: equivalent: expiring the save's
+  records after the check only reads them again inside the same transaction (the reserves'
+  and the guards' tests pass under both in the scratch trial).
+- `moolakata.ui.transactions.x__stays_given__mutmut_10`, `_11`, `_12`: equivalent: unread text
+  (an `as_server` reason, note 4).
+- `moolakata.ui.transactions.x__split_create__mutmut_19`, `_22`: equivalent: a part's position
+  is read only for its order among the transaction's parts, which positions 1, 2, … or 0, 2, …
+  keep; the API never shows it.
+- `moolakata.ui.wallets.x_current__mutmut_3`: equivalent: an account of another type has no
+  wallet keys (they are refused at `walletKeys` for it), so `keys_of` finds none (every-test).
+
+Proof: `pguerrant/MoolaKata:48916272420` (success, with batch 5): 15 names of this batch,
+killed 15. Left out: the every-test `_parts_add_up_27`, `_within_open_21` (note 38).
+
+Doubts: none.
+
+## Proof pending: memory
+
+Every-test functions, counted killed (local) from the scratch trial and left out of the proofs
+(notes 28, 38): `moolakata.ledger.reconcile.x_mismatch__mutmut_1` (batch 1),
+`moolakata.taxes.closed.x_closing_books__mutmut_15`, `x__moves_gains__mutmut_20` (batch 4),
+`moolakata.ui.transactions.x__parts_add_up__mutmut_27`, `x__within_open__mutmut_21` (batch 6).
