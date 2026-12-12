@@ -30,3 +30,30 @@ Proof: `pguerrant/MoolaKata:48891898157`: killed 15, survived 22 (the 22 queued)
 Tests: the past-plan and wedding-date tests through the API; `date_in` 15 and `direct_label` 24/28/31-33 are second guards (note 22), tested with hand-made rows (a birthday month without its day; a stored holiday not shipped).
 
 Doubts: none.
+
+## Batch 2
+
+Files: `web/server/tests/test_gifts.py`.
+
+Counts: killed 24, standing 1, queued 7, bug 0, still left 0 (32).
+
+Killed: `title` 2, 4, 5, 7, 8, 10, 11, 13; `upcoming` 6, 41, 43, 80, 88; `spending` 30, 34, 53, 55,
+56, 57, 58, 75, 90, 159, 165.
+
+Standing:
+- `x_spending__mutmut_76`: standing: filter: a deleted account's 529 is already out of the user's session (EducationPlan is seen through its account, and a deleted account isn't); `test_a_deleted_529s_contributions_are_no_gift` states the rule.
+
+Queued:
+- `x_upcoming__mutmut_22`: equivalent: the loop keeps only `g.planId == x.id`, so reading every gift first gives the same.
+- `x_upcoming__mutmut_52`, `_53`: equivalent: an idea has no year, refused by the database too (`ck_Gift_year`), so `g.occasionYear == year` already leaves it out: no row can tell the status check apart.
+- `x_spending__mutmut_46`: equivalent: `plans.get(None)` is None.
+- `x_spending__mutmut_66`: equivalent: `money` is empty and `_cash_given` names each person once, so `+=` and `=` agree.
+- `x_spending__mutmut_78`, `_80`: equivalent: `.join(Account)` takes the one foreign key, EducationPlan.accountId → Account.id.
+
+Also (counted killed above): `x_upcoming__mutmut_6` is killed by a direct test (a linked reader has no upcoming occasions, S7.7.3); remove: `x.gives` in `upcoming`: its callers (alerts, the badge, `/gifts/upcoming`) are local users, who read only plans they give in (note 3).
+
+Tests: records made a second apart where the order they are read in matters (Gift and EducationPlan sort by createdAt, then id).
+
+Proof: `pguerrant/MoolaKata:48898677432`, one run for batches 2 to 7 (their names together): this batch's 24 killed and 8 survived (the standing and queued ones), as counted.
+
+Doubts: batches 2 to 7 were proved in one run, their names together, in place of six runs one after another; each name's outcome is its own.
