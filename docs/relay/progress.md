@@ -107,3 +107,62 @@ Doubts:
 1. The bug's right answer is my reading: an expired lone pairing reads as no connector paired
    (state `none`). The owner may want a "code expired" state instead. Then the xfail's expected
    state changes, and the three changes still go with it.
+
+## Batch 3
+
+Auth's survivors (`lane-35-auth.names`, 35), and keys' `master.hkdf` change added to lane 35's own
+list (1). Files: `web/server/tests/test_users.py`, `test_sign_in_edges.py`, `test_users_edges.py`,
+`test_twostep.py`, `test_auth_edges.py` (commit 11379f40). In `test_users.py`, the admins test's
+world is now `_admins_world`, which the new tests share.
+
+Counts (36): killed 3, killed (local) 23, standing 0, queued 10, bug 0, still left 0.
+
+Killed (proof): `x_group_ids__mutmut_14`; `x_username_held__mutmut_11`, `_12`.
+
+Killed (local), from a scratch-copy trial (every-test functions, left out of the proof). The
+proof is pending: memory.
+
+- `moolakata.auth.passwords.x_verify__mutmut_2`, `x_verify__mutmut_6`
+- `moolakata.auth.users.x_admins_group__mutmut_5`, `x_admins_group__mutmut_6`
+- `moolakata.auth.users.x_is_admin__mutmut_10`, `_11`, `_12`, `_13`, `_14`, `_15`
+- `moolakata.auth.users.x_by_login__mutmut_15`, `x_by_login__mutmut_16`
+- `moolakata.auth.users.x_make_first_admin__mutmut_55`
+- `moolakata.auth.users.x__email_problems__mutmut_8`, `_29`, `_30`, `_41`, `_49`, `_50`, `_51`
+- `moolakata.ui.session.x_info__mutmut_45`
+- `moolakata.ui.session.x__signed_in__mutmut_33`
+- `moolakata.ui.session.x__note_address__mutmut_13`
+
+Queued:
+
+- `moolakata.keys.master.x_hkdf__mutmut_8`: equivalent: `salt=None` left out. HKDF's `salt`
+  defaults to None (cryptography 50.0.2), so the keys derived are the same.
+- `moolakata.auth.passwords.x_verify__mutmut_4`, `_5`: equivalent: unread text (note 4): the
+  timing dummy's own words. A stored hash of None fails whatever they are; the dummy only spends
+  the time.
+- `moolakata.auth.users.x_group_ids__mutmut_16`, `_18`: equivalent: `.join(Group, None)` and
+  `.join(Group)` take the join from UserGroup's one foreign key to Group, the same
+  `Group.id == UserGroup.groupId`.
+- `moolakata.auth.users.x_is_admin__mutmut_21`: equivalent: the same join, inferred.
+- `moolakata.auth.users.x_username_held__mutmut_22`, `_23`: equivalent: unread text (note 4):
+  the `unscoped` reason.
+- `moolakata.auth.users.x__setup_problems__mutmut_28`: remove: `_setup_problems`'s `user_id`. Its
+  one caller (`make_first_admin`) passes None.
+- `moolakata.ui.session.x__note_address__mutmut_3`: equivalent: placeholder (note 13b):
+  `ip_address("XXXX")` refuses as `ip_address("")` does.
+
+Proof: `pguerrant/MoolaKata:48970828790` (`batch-3-proof.names`, the 7 not every-test): killed 3,
+survived 4 (queued).
+
+Proof pending: memory: the 23 under "Killed (local)" above.
+
+Doubts:
+
+1. The round's catcher named for `hkdf__mutmut_8`, `is_admin__mutmut_11`, `_12`,
+   `_setup_problems__mutmut_28`, `info__mutmut_45` and `_note_address__mutmut_13` is a
+   `test_import_corpus.py::test_every_import_keeps` case. That test still exists, and these
+   functions are every-test, so the "catch" was most likely the job's stop. `hkdf__mutmut_8` and
+   `_setup_problems__mutmut_28` can't differ today (above).
+2. `admins_group__mutmut_6` (deleted Admins group) is killed by a test that marks the built-in
+   group deleted directly (notes 22). The app never deletes it.
+3. `test_twostep.py` and the `test_users*.py`/`test_auth_edges.py` files were lane 27's (note 26).
+   Lane 27 is finished, and no other lane in this round has auth.
