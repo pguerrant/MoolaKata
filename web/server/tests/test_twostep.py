@@ -132,6 +132,15 @@ def test_a_recovery_code_works_once(server, frozen):
     with server.db.read(unscoped="test") as s:
         assert len(s.scalars(select(RecoveryCode)).all()) == 9
     assert "signin.recovery-code" in kinds(server)
+    # A sign-in by a recovery code is logged for the admins too; a plain one for the user only.
+    with server.db.read(unscoped="test") as s:
+        logged = s.scalars(
+            select(Activity).where(Activity.kind.in_(("signin", "signin.recovery-code")))
+        ).all()
+        assert {(a.kind, a.forAdmins) for a in logged} == {
+            ("signin", False),
+            ("signin.recovery-code", True),
+        }
     # The sign-in with a recovery code is emailed, with how many are left.
     [m] = [m for m in mails(server) if "recovery code" in m["Subject"]]
     assert "9 are left" in m.get_content()

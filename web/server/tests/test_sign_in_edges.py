@@ -49,6 +49,16 @@ def _writes_meanwhile(server, monkeypatch, *names: str) -> list[bool]:
     return got
 
 
+def test_no_stored_password_matches_any_password_the_timing_dummys_own_words_too(monkeypatch):
+    """S10.1.4: with no stored hash (no such user), a password is checked against a dummy
+    hash, for the same time, and fails, whatever it is: the dummy's own words too. The dummy
+    is made at the first such check."""
+    monkeypatch.setattr(passwords, "_DUMMY", [])
+    assert passwords.verify(None, "moolakata timing dummy") is False
+    assert passwords.verify(None, PW) is False
+    assert len(passwords._DUMMY) == 1
+
+
 def test_a_sign_in_checks_the_password_with_the_writer_free(client, server, monkeypatch):
     make_user(server, "ada")
     got = _writes_meanwhile(server, monkeypatch)

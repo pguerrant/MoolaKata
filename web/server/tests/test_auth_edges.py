@@ -208,6 +208,33 @@ def test_an_address_that_isnt_one_is_not_remembered(server):
         assert list(json.loads(row.recentAddresses)) == ["10.0.0.9"]
 
 
+def test_an_address_is_forgotten_from_the_instant_30_days_after_it_was_last_seen(server):
+    """S10.1.9: the addresses are kept 30 days; one last seen 30 days ago to the instant is
+    forgotten then, so a sign-in from it is from a new address, while one seen a moment later
+    is still kept."""
+    from moolakata.ui import session
+
+    u = make_user(server, "ola")
+    clock.fix(T0)
+    try:
+        days = dt.timedelta(days=30)
+        old, kept = "198.51.100.7", "203.0.113.9"
+        seen = {
+            old: (T0 - days).isoformat(),
+            kept: (T0 - days + dt.timedelta(microseconds=1)).isoformat(),
+        }
+        with server.db.tx(unscoped="test") as s:
+            row = s.get(User, u.id)
+            row.recentAddresses = json.dumps(seen)
+            session._note_address(s, row, old, None, before=True)
+            assert json.loads(row.recentAddresses) == {old: T0.isoformat(), kept: seen[kept]}
+    finally:
+        clock.fix(None)
+    assert _entries(server, "signin.new-address") == [
+        ("signin.new-address", u.id, "user", u.id, u.id, False)
+    ]
+
+
 def _from(client, address: str):
     """A client calling from `address`, on the app `client` started."""
     from conftest import ORIGIN

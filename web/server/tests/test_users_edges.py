@@ -32,6 +32,7 @@ def test_a_users_row_shows_their_avatar_admin_and_last_sign_in(server, admin_cli
     assert signed_in is not None
     row = _row(admin_client, "amy")
     assert (row["avatar"], row["admin"]) == (AVATAR, True)
+    assert amy.get("/ui/api/session").json()["user"]["avatar"] == AVATAR, "her own, beside her name"
     assert row["lastSignInAt"] == signed_in.isoformat().replace("+00:00", "Z")
     ben = _row(admin_client, "ben")
     assert (ben["avatar"], ben["admin"], ben["lastSignInAt"]) == (None, False, None)

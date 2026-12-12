@@ -815,8 +815,10 @@ def test_making_an_admin_needs_the_password_again(admin_client, server):
 # ---------- who is an admin, and a live invitation, called directly ----------
 
 
-def test_admins_are_the_live_active_local_members_of_the_admins_group(server):
-    # S10.1.8. Read unscoped, as a sign-up's confirmation finds the admins to tell.
+def _admins_world(server) -> dict:
+    """Admins and not: amy an admin, ben a Family member only, cat an admin no longer (her
+    membership deleted), dan an inactive admin, eve a deleted one, fay a linked server's user
+    in Admins; and the Family group, under "family"."""
     from moolakata import ids
     from moolakata.store.entities.links import Link
     from moolakata.store.entities.users import Group, UserGroup
@@ -851,9 +853,85 @@ def test_admins_are_the_live_active_local_members_of_the_admins_group(server):
         # A linked server's user (S10.3.3) has no password here: it signs in there.
         remote = s.get(User, fay.id)
         remote.linkId, remote.remoteId, remote.passwordHash = link.id, "User_x", None
+    return {"amy": amy, "ben": ben, "cat": cat, "dan": dan, "eve": eve, "fay": fay,
+            "family": family.id}  # fmt: skip
+
+
+def test_admins_are_the_live_active_local_members_of_the_admins_group(server):
+    # S10.1.8. Read unscoped, as a sign-up's confirmation finds the admins to tell.
+    w = _admins_world(server)
     with server.db.read(unscoped="test") as s:
         first = s.scalars(select(User).where(User.username == "admin")).one().id
-        assert sorted(accounts.admin_ids(s)) == sorted([first, amy.id])
+        assert sorted(accounts.admin_ids(s)) == sorted([first, w["amy"].id])
+
+
+def test_an_admin_is_a_live_member_of_the_live_active_admins_group_as_a_live_active_user(server):
+    """S10.1.8: being an admin is a live membership of the built-in Admins group, while that
+    group is active and not deleted, as an active user who isn't deleted; another group's member
+    is none. Read unscoped, as the server's work reads it, where no access view leaves a
+    deleted row out."""
+    from sqlalchemy import text
+
+    w = _admins_world(server)
+    names = ("amy", "ben", "cat", "dan", "eve")
+    with server.db.tx(unscoped="test") as s:
+        assert [accounts.is_admin(s, w[n].id) for n in names] == [True] + [False] * 4
+        # The built-in group, whichever order the rows come in (Family was made after it).
+        s.execute(text("PRAGMA reverse_unordered_selects = ON"))
+        try:
+            admins = accounts.admins_group(s)
+        finally:
+            s.execute(text("PRAGMA reverse_unordered_selects = OFF"))
+        assert (admins.builtIn, admins.name) == ("admins", "Admins")
+        admins.active = False
+        s.flush()
+        assert not accounts.is_admin(s, w["amy"].id), "the group inactive"
+        admins.active = True
+        admins.mark_deleted(SYSTEM)
+        s.flush()
+        assert not accounts.is_admin(s, w["amy"].id), "the group deleted"
+        again = accounts.admins_group(s)
+        assert again.id != admins.id and (again.builtIn, again.deleted) == ("admins", False)
+
+
+def test_a_users_groups_are_the_live_groups_of_their_live_memberships(server):
+    """S10.1.8: a user's groups leave out a group deleted, its membership kept or not. Read
+    unscoped, where no access view leaves a deleted group out."""
+    from moolakata.store.entities.users import Group
+
+    w = _admins_world(server)
+    with server.db.tx(unscoped="test") as s:
+        assert accounts.group_ids(s, w["ben"].id) == [w["family"]]
+        s.get(Group, w["family"]).mark_deleted(SYSTEM)
+        s.flush()
+        assert accounts.group_ids(s, w["ben"].id) == []
+
+
+def test_a_deleted_or_linked_user_signs_in_by_no_login_and_holds_no_username_or_email(server):
+    """S10.1.10, schema.md §4.3: a deleted user's username and email address may be used
+    again, and a linked server's user (S10.3.3) signs in there, not here: neither signs in by
+    them nor holds them. A live local user's are theirs, and their email address another's is
+    refused in the words shown. Read unscoped, where no access view leaves a deleted user out."""
+    w = _admins_world(server)
+    taken = [FieldError("email", "email-taken", "Another user has this email address.")]
+    with server.db.read(unscoped="test") as s:
+        logins = ("eve", "fay", "eve@home.lan", "fay@home.lan")
+        assert [accounts.by_login(s, x) for x in logins] == [None] * 4
+        assert accounts.by_login(s, " AMY@home.lan ").id == w["amy"].id
+        assert [accounts.username_held(s, n) for n in ("eve", "fay", "AMY")] == [False, False, True]
+        assert accounts._email_problems(s, "eve@home.lan", None) == []
+        assert accounts._email_problems(s, "fay@home.lan", None) == []
+        assert accounts._email_problems(s, "amy@home.lan", w["amy"].id) == []
+        assert accounts._email_problems(s, " Amy@home.lan ", w["ben"].id) == taken
+
+
+def test_an_email_address_is_up_to_254_characters(server):
+    """RFC 5321: an address is at most 254 characters: 254 is taken, 255 refused."""
+    with server.db.read(unscoped="test") as s:
+        assert accounts._email_problems(s, "a" * 245 + "@home.lan", None) == []
+        assert accounts._email_problems(s, "a" * 246 + "@home.lan", None) == [
+            FieldError("email", "email-invalid", "Enter an email address.")
+        ]
 
 
 @pytest.fixture
@@ -942,6 +1020,15 @@ def test_the_first_admins_refusals_come_at_once_each_at_its_field_with_the_words
     ]
     with store.db.read(unscoped="test") as s:
         assert not accounts.has_users(s)
+
+
+def test_the_first_admins_name_of_more_than_one_line_is_refused_first(store):
+    # S10.1.2, R3.7: the name's refusal is the first, so the problem's words are its.
+    short = passwords.choose("short", 12)
+    with pytest.raises(Problem) as e, store.db.tx(unscoped="test") as s:
+        accounts.make_first_admin(s, "Pat\tTester", "other", "nope", short)
+    assert (e.value.code, e.value.detail) == ("name-invalid", ONE_LINE)
+    assert [f.field for f in e.value.errors] == ["displayName", "sex", "password", "email"]
 
 
 def test_the_once_published_password_is_refused_only_at_the_welcome(store):
