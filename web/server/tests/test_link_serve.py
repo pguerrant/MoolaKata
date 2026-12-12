@@ -357,6 +357,34 @@ def test_each_kind_sends_the_documents_its_screens_read_as_its_viewer_reads_them
     assert got[ri][f"/projections/{ri}"]["id"] == ri
 
 
+def test_a_portfolios_budgets_and_gift_plans_documents_are_its_screens_answers(server, jane):
+    """S11.4, S11.3.1: a portfolio's holdings, returns and value over time, a budget's month,
+    trends over the last 12 months, cash flow and recurring payments, and a gift plan's years
+    each travel as this server answers them, here as their owner reads them, their viewer
+    reading everything they do (the plan's with Include receipts, so nothing stays home)."""
+    a = _made(make(jane, "Acct", name="Checking", type="checking", openingBalance="100.00",
+                   openingDate="2026-01-01"))  # fmt: skip
+    _made(make(jane, "Txn", accountId=a["id"], date="2026-02-01", amount="-10.00"))
+    p = _made(make(jane, "Portf", name="Mine", accountIds=[a["id"]]))["id"]
+    b = _made(make(jane, "Bdgt", name="Household", accountIds=[a["id"]]))["id"]
+    g = _made(make(jane, "GfPln", name="Lisa Doe", sex="female"))["id"]
+    shared = (("account", a["id"]), ("portfolio", p), ("budget", b), ("gift-plan", g))
+    got = _documents(server, _to_bart(server, *shared, receipts=(g,)))
+    paths = (f"/portfolios/{p}/holdings", f"/portfolios/{p}/returns",
+             f"/portfolios/{p}/series?range=All", f"/budgets/{b}/month",
+             f"/budgets/{b}/trends", f"/budgets/{b}/cash-flow", f"/budgets/{b}/recurring",
+             f"/gift-plans/{g}/years")  # fmt: skip
+    for path in paths:
+        item = path.split("/")[2]
+        own = jane.get("/ui/api" + path)
+        assert own.status_code == 200, own.text
+        want, sent = exactjson.loads(own.content), got[item][path]
+        if isinstance(want, dict) and "limit" in want:  # a list: sent whole, as one page
+            want, sent = want["items"], sent["items"]
+        assert sent == want, path
+    assert len(got[b][f"/budgets/{b}/trends"]["items"]) == 12
+
+
 def _giving(jane, year: int, amount: str) -> tuple[str, dict[int, str]]:
     """Jane's plan for `year`, and a donation of hers in each of 2025 and 2026, by year."""
     plan = saved(giving_plan(jane, year, targetKind="amount", amount=amount))["id"]
@@ -897,11 +925,85 @@ def test_a_receipt_is_sealed_only_to_a_peer_copys_key(server, jane):
 
     path, digest = serve.sealed_receipt(server, link, receipt)
     try:
+        # Written aside as a sealed file the passing sweep takes once old, never sent
+        # (S11.9.6.6).
+        assert (path.parent.name, path.suffix) == ("links-out", ".mkr")
         assert hashlib.sha256(path.read_bytes()).hexdigest() == digest
         with open(path, "rb") as f:
             assert b"".join(sealed.open_sealed(copy, sealed.RECEIPT, way, receipt, f)) == image
     finally:
         path.unlink()
+
+
+def test_a_sealed_receipt_is_hashed_as_it_is_read_never_whole_in_memory(server, jane, monkeypatch):
+    """Link protocol §1.4: a sealed receipt's bytes are read piece by piece, here to hash them
+    before they are sent, never whole in memory."""
+    import builtins
+
+    from test_receipts import png
+
+    from moolakata.links import sealed, serve
+
+    receipt = _upload(jane, "r.png", png(color=(9, 30, 30)))["id"]
+    with server.db.tx(unscoped="test") as s:
+        link = _link(s, "doe-parents")
+    _paired(server, link)
+    asked: list[tuple] = []
+
+    def tapped(*a, **kw):
+        f = builtins.open(*a, **kw)  # noqa: SIM115 (closed by the stand-in's own `with`)
+
+        def read(*n):
+            asked.append(n)
+            return f.read(*n)
+
+        return _Tap(f, read)
+
+    monkeypatch.setattr(serve, "open", tapped, raising=False)
+    path, _ = serve.sealed_receipt(server, link, receipt)
+    path.unlink()
+    assert asked and all(n == (sealed.READ,) for n in asked), asked
+
+
+class _Tap:
+    """A file whose reads are told: what a read of it asks for, the file's own answer."""
+
+    def __init__(self, f, read):
+        self.f, self.read = f, read
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.f.close()
+
+
+def test_a_sealed_file_streams_in_pieces_then_is_gone(tmp_path):
+    """Link protocol §1.4: a sealed file is sent as it is read, in pieces, never whole in
+    memory, and goes once sent."""
+    from moolakata.links import sealed, serve
+
+    data = bytes(range(256)) * (sealed.READ // 256 * 2 + 1)
+    path = tmp_path / "x.mkr"
+    path.write_bytes(data)
+    pieces = list(serve.stream_file(path))
+    assert b"".join(pieces) == data and max(map(len, pieces)) < len(data)
+    assert not path.exists()
+
+
+def test_a_gifts_documents_stay_home_and_any_other_document_passes_as_it_is():
+    """S11.5.1: without Include receipts each gift of a plan's list crosses with no documents,
+    whatever else it holds; a document that isn't such a list (a plan's row, a refusal's
+    stand-in) passes untouched."""
+    from moolakata.links import serve
+
+    page = {"items": [{"id": "G1", "documents": ["D1"]}, {"id": "G2"}], "total": 2}
+    assert serve._without_documents(page) == {
+        "items": [{"id": "G1", "documents": []}, {"id": "G2", "documents": []}],
+        "total": 2,
+    }
+    assert serve._without_documents({"id": "P1"}) == {"id": "P1"}
+    assert serve._without_documents([{"documents": ["D1"]}]) == [{"documents": ["D1"]}]
 
 
 def _list_doc(days: list[str], per_day: list[int]) -> tuple[dict, list[dict]]:
